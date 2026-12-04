@@ -12,7 +12,7 @@ const handlers={loadPlanner:async()=>await read('planner')||{revision:0,state:nu
 function chain(success,failure){return new Proxy({}, {get(_,name){if(name==='withSuccessHandler')return fn=>chain(fn,failure);if(name==='withFailureHandler')return fn=>chain(success,fn);return (...args)=>Promise.resolve().then(()=>{if(!Object.hasOwn(handlers,name))throw Error('Unsupported operation');return handlers[name](...args)}).then(success,failure)}})}
 window.google={script:{run:chain(()=>{},console.error)}};
 
-const BUILD='6.0.14';
+const BUILD='6.0.15';
 function addUpdateUI(note){
  const menu=document.getElementById('settingsMenu');
  const check=document.createElement('button');check.type='button';check.textContent='Check for Updates';menu?.insertBefore(check,menu.querySelector('.build-label'));
@@ -26,13 +26,13 @@ function addUpdateUI(note){
    if(!response.ok)throw Error('版本查詢失敗');
    const data=await response.json();if(!/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/.test(data.version))throw Error('版本格式錯誤');
    newVersion=data.version!==BUILD?data.version:null;
-   apply.hidden=!newVersion;
+   apply.hidden=!newVersion;check.textContent=newVersion?'更新至 '+newVersion:'Check for Updates';
    status.textContent=newVersion?'已有新版 '+newVersion:manual?'已是最新版本':'';
    if(manual||newVersion){const registration=await navigator.serviceWorker?.getRegistration();registration?.update().catch(()=>{});}
   }catch(e){if(manual)status.textContent='目前無法檢查更新，可稍後重試';}
   finally{checking=false}
  }
- check.onclick=()=>checkUpdate(true);
+ check.onclick=()=>{window.DayorderGoogle?.openPanel();checkUpdate(true)};
  apply.onclick=()=>{
   if(!newVersion)return;
   if(window.dayorderCanReload?.()!==true){status.textContent='請先關閉編輯視窗，並確認資料已儲存，再更新。';return}
@@ -58,14 +58,14 @@ function patchArrangementFocus(source){
 }
 
 (async()=>{try{
- const r=await fetch('./preview/assets.b64?v=6.0.14',{cache:'no-store'});if(!r.ok)throw Error('Interface download failed');
+ const r=await fetch('./preview/assets.b64?v=6.0.15',{cache:'no-store'});if(!r.ok)throw Error('Interface download failed');
  const raw=(await r.text()).trim();const bytes=Uint8Array.from(atob(raw),c=>c.charCodeAt(0));
  const decompressed=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
  const a=JSON.parse(decompressed);if(typeof a.css!=='string'||typeof a.body!=='string'||typeof a.js!=='string')throw Error('Invalid assets');
- const style=document.createElement('style');style.textContent=a.css+"\n/* Compact, expanding daily notes. Keep the same note font size while editing. */\n.daily-note textarea{font-size:11px!important;line-height:1.45;min-height:28px;height:28px;padding:4px 5px;resize:none;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;display:block;width:100%;box-sizing:border-box}\n@media (pointer:coarse){.daily-note textarea,.daily-note textarea:focus{font-size:11px!important}}\n";document.head.append(style);
- document.body.innerHTML=a.body.replaceAll('v5.8.7','v6.0.14').replaceAll('日序 · 雲端版','日序 · Dayorder').replaceAll('正在讀取私人雲端資料…','正在讀取本機資料…');
- const note=document.createElement('div');note.id='previewNotice';note.textContent='';document.body.prepend(note); addUpdateUI(note);
- const code=patchDailyNotes(patchArrangementFocus(a.js)).replace("if(!document.hidden){pullCloud();sync()}","if(!document.hidden){if(!window.DayorderCloud.connected())pullCloud();sync()}").replace("if(!document.hidden){pullCloud()}","if(!document.hidden&&!window.DayorderCloud.connected()){pullCloud()}").replaceAll('v5.8.7','v6.0.14').replaceAll('正在讀取私人雲端資料與附件…','正在讀取本機資料…').replaceAll('正在儲存至 Drive…','正在儲存本機資料…').replaceAll('已儲存至 Drive','已儲存至本機').replaceAll('已載入雲端資料','已載入本機資料').replaceAll('新網站 · 可從備份匯入舊資料','尚未連接 Google').replaceAll('已載入其他裝置的更新','已載入本機其他分頁的更新').replaceAll('請確認 Apps Script 授權及設定','請確認瀏覽器允許本機儲存').replaceAll('未連線至 Drive','本機資料讀取失敗').replace('async function sync(){','async function sync(){if(!window.DayorderGoogle.active("calendar")){return;}').replace('async function accounts(){','async function accounts(){if(!window.DayorderGoogle.active("calendar")){window.DayorderGoogle.openPanel();return;}');
+ const style=document.createElement('style');style.textContent=a.css+"\n/* Compact, expanding daily notes. Keep the same note font size while editing. */\n.daily-note textarea{font-size:11px!important;line-height:1.45;min-height:28px;height:28px;padding:4px 5px;resize:none;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;display:block;width:100%;box-sizing:border-box}\n@media (pointer:coarse){.daily-note textarea,.daily-note textarea:focus{font-size:11px!important}}\n";style.textContent+="\n#mobileSyncToggle[data-cloud-state='synced']{color:#486b58}#mobileSyncToggle[data-cloud-state='offline']{color:#8c9690}#mobileSyncToggle[data-cloud-state='working']{color:#728575}#mobileSyncToggle[data-cloud-state='issue']{color:#a73a38}#mobileSyncToggle[data-cloud-state='issue']:before{content:'⚠'}\n#syncDetails #googleConnectionPanel{padding:4px 8px;border-top:1px solid #e1e7e1}#syncDetails>span[role='status']{font-size:12px}\n";document.head.append(style);
+ document.body.innerHTML=a.body.replaceAll('v5.8.7','v6.0.15').replaceAll('日序 · 雲端版','日序 · Dayorder').replaceAll('正在讀取私人雲端資料…','正在讀取本機資料…');
+ const note=document.getElementById('syncDetails');if(!note)throw Error('Sync controls missing');addUpdateUI(note);
+ const code=patchDailyNotes(patchArrangementFocus(a.js)).replace("if(forceOpen||error)setSyncDetails(true);}","if(forceOpen||error)setSyncDetails(true);window.DayorderGoogle?.refreshBadge?.();}").replace("if(!document.hidden){pullCloud();sync()}","if(!document.hidden){if(!window.DayorderCloud.connected())pullCloud();sync()}").replace("if(!document.hidden){pullCloud()}","if(!document.hidden&&!window.DayorderCloud.connected()){pullCloud()}").replaceAll('v5.8.7','v6.0.15').replaceAll('正在讀取私人雲端資料與附件…','正在讀取本機資料…').replaceAll('正在儲存至 Drive…','正在儲存本機資料…').replaceAll('已儲存至 Drive','已儲存至本機').replaceAll('已載入雲端資料','已載入本機資料').replaceAll('新網站 · 可從備份匯入舊資料','尚未連接 Google').replaceAll('已載入其他裝置的更新','已載入本機其他分頁的更新').replaceAll('請確認 Apps Script 授權及設定','請確認瀏覽器允許本機儲存').replaceAll('未連線至 Drive','本機資料讀取失敗').replace('async function sync(){','async function sync(){if(!window.DayorderGoogle.active("calendar")){return;}').replace('async function accounts(){','async function accounts(){if(!window.DayorderGoogle.active("calendar")){window.DayorderGoogle.openPanel();return;}');
  const script=document.createElement('script');script.textContent=code+"\n;window.dayorderPullLocal=()=>pullCloud();window.dayorderVisibleRevision=()=>revision;window.dayorderSyncReason=()=>!ready?'正在啟動':conflict?'本機版本衝突，請先備份':dirty||saving?'正在儲存本機變更':loading?'正在更新畫面':gridGesture?'正在拖曳':document.getElementById('modal')?.open||document.getElementById('mediaViewer')?.open?'請先關閉編輯視窗':document.activeElement?.dataset?.noteDate?'正在編輯每日筆記':'等待本機資料';window.dayorderGoogleRefresh=(clear)=>{if(clear){calendarListCache=[];remote=[];loadedWeek=null;if(ready)render();}else if(ready)sync();};window.dayorderCanReload=()=>ready&&!dirty&&!saving&&!loading&&!conflict&&!gridGesture&&!document.getElementById('modal')?.open&&!document.getElementById('mediaViewer')?.open&&!document.activeElement?.dataset?.noteDate;";let startupError=null;const onError=e=>{startupError=e.error||new Error(e.message)};window.addEventListener('error',onError);try{document.body.append(script)}finally{window.removeEventListener('error',onError)}if(startupError){const b=document.getElementById('bootMessage');if(b)b.textContent='啟動失敗：'+startupError.message;throw startupError;}
  window.DayorderCloud.install({read,write,adopt:adoptCloud,safe:()=>window.dayorderCanReload?.()===true,reason:()=>window.dayorderSyncReason?.()||'等待本機資料',visibleRevision:()=>window.dayorderVisibleRevision?.(),refresh:()=>window.dayorderPullLocal?.()});
  window.DayorderGoogle.install(note,clear=>window.dayorderGoogleRefresh?.(clear));
