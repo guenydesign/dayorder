@@ -7,7 +7,30 @@ const sessions={};let calendars=[],busy=false,attempt=0,ui=null,refresh=()=>{};
 const ACCOUNT_KEY='dayorder-google-account-hint';
 function hint(){try{return localStorage.getItem(ACCOUNT_KEY)||''}catch(e){return ''}}
 function remember(email){if(email&&email.includes('@'))try{localStorage.setItem(ACCOUNT_KEY,email)}catch(e){}}
-function compact(){if(!ui)return;const drive=ui.driveStatus.textContent,cal=ui.calendarStatus.textContent;const good=/^(雲端同步已開啟|已上傳至 Drive|已下載其他裝置更新|第一份雲端資料已建立|已採用雲端版本)/.test(drive)&&active('drive');const issue=/暫停|失敗|過期|衝突|未採用/.test(drive+' '+cal);ui.syncSummary.textContent=good?'☁ 已同步'+(active('calendar')?'':' · 行事曆未連線'):issue?'⚠ Google 連線需確認':active('drive')?'☁ 同步處理中':'☁ 尚未連線';ui.syncSummary.title=drive+' · '+cal;ui.connectButton.textContent=active('calendar')&&active('drive')?'重新連接 Google':'連接 Google';ui.connectButton.hidden=good&&active('calendar');const icon=document.getElementById('mobileSyncToggle');if(icon){icon.dataset.cloudState=issue?'issue':good&&active('calendar')?'synced':active('drive')?'working':'offline';icon.title=drive+' · '+cal;icon.setAttribute('aria-label','Google 連線與同步：'+ui.syncSummary.textContent);}}
+function compact(){
+ if(!ui)return;
+ const drive=ui.driveStatus.textContent,cal=ui.calendarStatus.textContent,localReason=window.dayorderSyncReason?.()||'';
+ const issue=/暫停|失敗|過期|衝突|未採用|未取得|HTTP 401|HTTP 403/.test(drive+' '+cal+' '+localReason)||document.getElementById('cloudStatus')?.classList.contains('error');
+ const good=/^(雲端同步已開啟|已上傳至 Drive|已下載其他裝置更新|第一份雲端資料已建立|已採用雲端版本)/.test(drive)&&active('drive');
+ const localPending=localReason==='正在儲存本機變更';
+ const state=issue?'issue':good&&!localPending?'synced':active('drive')||busy?'working':'offline';
+ const label={issue:'Google 連線需確認',synced:'已同步',working:'同步處理中',offline:'尚未連線'}[state];
+ ui.syncSummary.textContent=label+(state==='synced'&&!active('calendar')?' · 行事曆未連線':'');
+ ui.syncSummary.title=drive+' · '+cal;
+ ui.connectButton.textContent=active('calendar')&&active('drive')?'重新連接 Google':'連接 Google';
+ ui.connectButton.hidden=good&&active('calendar')&&!issue;
+ const icon=document.getElementById('mobileSyncToggle');
+ if(icon){
+  icon.dataset.cloudState=state;
+  const mark=state==='synced'?'<path d="m9 13 2 2 4-4"/>':state==='issue'?'<path d="M12 10v3"/><circle cx="12" cy="15.7" r=".6" fill="currentColor" stroke="none"/>':state==='working'?'<path d="M9 13h6m-2-2 2 2-2 2"/>':'';
+  if(icon.dataset.drawnCloudState!==state||!icon.querySelector('svg')){
+   icon.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 18a4.4 4.4 0 0 1-.7-8.7 6.5 6.5 0 0 1 12.4 1.4A3.7 3.7 0 0 1 18 18Z"/>'+mark+'</svg>';
+   icon.dataset.drawnCloudState=state;
+  }
+  icon.title=label+' · '+drive+' · '+cal;
+  icon.setAttribute('aria-label','Google 連線與同步：'+ui.syncSummary.textContent);
+ }
+}
 const active=k=>!!sessions[k]&&Date.now()<sessions[k].expires;
 function show(k,s){if(ui){ui[k+'Status'].textContent=s;compact()}}
 function buttons(){if(ui){for(const k of Object.keys(scopes))ui[k+'Button'].disabled=busy||!window.google?.accounts?.oauth2;ui.connectButton.disabled=ui.changeAccount.disabled=busy||!window.google?.accounts?.oauth2;compact()}}
@@ -117,7 +140,7 @@ function install(note,callback){
  const menu=document.getElementById('settingsMenu');if(menu)menu.append(make('Google 連線與同步',openPanel));
  buttons();show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script);
- setInterval(()=>{if(ui&&(!active('calendar')||!active('drive')))compact()},5000)
+ setInterval(()=>{if(ui)compact()},5000)
 }
 function openPanel(){const d=document.getElementById('syncDetails'),toggle=document.getElementById('mobileSyncToggle');if(d){d.classList.add('open');toggle?.setAttribute('aria-expanded','true')}}
 window.DayorderGoogle={calendarList,calendarWeek,install,active,openPanel,refreshBadge:compact};
