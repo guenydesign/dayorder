@@ -109,10 +109,28 @@ function disconnect(){conn=null;stopped=false;initialPending=false;pending=false
 function connected(){return !!conn&&conn.active()}
 function kick(){if(conn&&!stopped)queueMicrotask(()=>cycle())}
 function syncNow(){if(!conn||!conn.active())return false;if(stopped){status('同步已暫停以保護資料；請先匯出備份並確認衝突原因');return true}if(working){status('正在同步，完成後將再次檢查');pending=true;return true}status('正在檢查雲端資料…');cycle(true);return true}
+async function useCloud(){
+ const c=conn;if(!c||!c.active()){alert('請先啟用雲端同步並選擇原本帳號');return}
+ if(working||!io.safe()){alert('請先關閉編輯視窗，等待本機儲存及同步完成，再試一次');return}
+ working=true;
+ try{
+  const m=await meta(),l=await local();if(m&&!matching(m,c))throw Error('此裝置綁定其他帳號或資料夾');
+  if(io.visibleRevision()!==l.revision)throw Error('本機畫面尚未更新，請先等待更新完成');
+  const result=await list(c);if(!result.head)throw Error('雲端目前沒有可採用的資料');
+  const latest=await download(c,result.head);check(c);
+  const count=x=>(x?.blocks?.length||0)+' 個時間安排、'+(x?.tasks?.length||0)+' 個待辦';
+  if(!confirm('採用目前 Drive 的雲端版本？\n本機：'+count(l.state)+'\n雲端：'+count(latest.state)+'\n\n本機完整資料將先保留在此裝置的備份中，然後替換目前畫面。不會修改或刪除任何雲端檔案。請確認雲端是你要的版本。'))return;
+  if(l.state)await content(l,ROOT);
+  const verify=await list(c);check(c);if(verify.head?.id!==result.head.id)throw Error('雲端在確認期間又有變更，請重新確認');
+  if(!io.safe()||io.visibleRevision()!==l.revision)throw Error('本機正在編輯，未取代資料');
+  const ok=await io.adopt(l.revision,latest,marker(c,result.head.id,l.revision+1),!!l.state);if(!ok)throw Error('本機已有新變更，未取代資料');
+  stopped=false;initialPending=false;await io.refresh();lastChange=stamp();healthy(io.visibleRevision()===l.revision+1?'已採用雲端版本，本機備份已保留':'已下載雲端版本，等待畫面更新');
+ }catch(e){if(conn===c)status('未採用雲端：'+e.message)}finally{working=false}
+}
 async function exportPrevious(){
  const b=await io.read('cloud-sync-backup');if(!b?.state){alert('沒有啟用同步前的本機備份');return}
  const data=await content(b,ROOT);const stack=[data.state];while(stack.length){const o=stack.pop();if(!o||typeof o!=='object')continue;if(Array.isArray(o)){stack.push(...o);continue}if(o.ref&&data.media[o.ref])o.data=data.media[o.ref];for(const v of Object.values(o))if(v&&typeof v==='object')stack.push(v)}
  const u=URL.createObjectURL(new Blob([JSON.stringify(data.state)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='日序-同步前本機備份.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)
 }
-window.DayorderCloud={install,connect,disconnect,kick,syncNow,exportPrevious,connected};
+window.DayorderCloud={install,connect,disconnect,kick,syncNow,exportPrevious,connected,useCloud};
 })();
