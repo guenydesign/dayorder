@@ -122,6 +122,51 @@ async function pull(c,head,l,backup){
  if(!ok)throw Error('本機已有新的變更，未取代任何資料');
  await io.refresh();if(io.visibleRevision()!==l.revision+1){status('雲端資料已下載至本機，等待編輯結束後更新畫面');return}lastChange=stamp();healthy('已下載其他裝置更新')
 }
+
+function equalValue(a,b){
+ if(a===b)return true;
+ if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false;
+ if(Array.isArray(a)!==Array.isArray(b))return false;
+ const ak=Object.keys(a).sort(),bk=Object.keys(b).sort();
+ return ak.length===bk.length&&ak.every((k,i)=>k===bk[i]&&equalValue(a[k],b[k]))
+}
+function additionPlan(base,local,remote){
+ if(!validState(base)||!validState(local)||!validState(remote))return null;
+ const ignore=new Set(['blocks','tasks','lastBlockCategory']);
+ for(const k of new Set([...Object.keys(base),...Object.keys(local)]))if(!ignore.has(k)&&!equalValue(base[k],local[k]))return null;
+ const additions={blocks:[],tasks:[]};
+ for(const f of ['blocks','tasks']){
+  const map=a=>{const m=new Map();for(const x of a){if(!x||typeof x.id!=='string'||!x.id||m.has(x.id))return null;m.set(x.id,x)}return m};
+  const bm=map(base[f]),lm=map(local[f]),rm=map(remote[f]);if(!bm||!lm||!rm)return null;
+  for(const [id,x] of bm)if(!lm.has(id)||!equalValue(x,lm.get(id)))return null;
+  for(const [id,x] of lm){
+   if(bm.has(id))continue;
+   if(x.seriesId||x.blockSeriesId||x.occurrenceWeek||x.taskId||x.sourceGoogleKey||x.skipped)return null;
+   if(!remote.categories.some(c=>c.id===x.category))return null;
+   if(rm.has(id)){if(!equalValue(rm.get(id),x))return null;continue}
+   additions[f].push(x)
+  }
+ }
+ return additions
+}
+async function mergeIndependent(c,cloud,m,l){
+ const baseFile=cloud.chain.find(f=>f.id===m.head);if(!baseFile)return false;
+ const base=await download(c,baseFile),remote=await download(c,cloud.head);
+ const additions=additionPlan(base.state,l.state,remote.state);if(!additions)return false;
+ const count=additions.blocks.length+additions.tasks.length;
+ const localData=await content(l,ROOT);
+ const next={...remote,state:{...remote.state,blocks:[...remote.state.blocks,...additions.blocks],tasks:[...remote.state.tasks,...additions.tasks]},media:{...remote.media,...localData.media}};
+ await validate(next,cloud.head.appProperties.parent);
+ const verified=await list(c);check(c);
+ const fresh=await local(),mark=await meta();
+ if(verified.head?.id!==cloud.head.id||!io.safe()||fresh.revision!==l.revision||io.visibleRevision()!==l.revision||!matching(mark,c)||mark.head!==m.head||mark.localRevision!==m.localRevision)return false;
+ const ok=await io.adopt(l.revision,next,marker(c,cloud.head.id,count?l.revision:l.revision+1),true);if(!ok)return false;
+ await io.refresh();lastChange=stamp();
+ if(count){status('已合併 '+count+' 個離線新增項目，等待上傳新版本');pending=true}
+ else healthy('雲端同步已開啟');
+ return true
+}
+
 async function cycle(initial=false){
  const c=conn;if(!c||stopped)return;if(initial)initialPending=true;if(working){pending=true;return}if(!c.active()){status('Google 授權已過期，請重新連線；本機資料仍保留');return}
  if(!io.safe()){status('暫候同步：'+io.reason()+'，完成後自動重試');return}
@@ -146,7 +191,7 @@ async function cycle(initial=false){
   if(!head){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
   if(!cloud.rows.some(r=>r.id===m.head)&&!(await retiredBase(c,m,cloud))){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
   const changed=l.revision!==m.localRevision,remoteChanged=head.id!==m.head;
-  if(changed&&remoteChanged)throw Error('本機與另一裝置都有新變更，已停止同步。請匯出本機備份，不會覆寫任何雲端版本');
+  if(changed&&remoteChanged){if(await mergeIndependent(c,cloud,m,l))return;throw Error('本機與另一裝置都有新變更，無法安全自動合併。請匯出本機備份，再選擇雲端版本並補匯所需項目；不會覆寫任何雲端版本')}
   if(remoteChanged){await pull(c,head,l,false);return}
   if(changed){
    status('正在上傳新版本…');const id=await upload(c,head.id,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('已上傳至 Drive');return
