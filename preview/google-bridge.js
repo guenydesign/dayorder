@@ -5,7 +5,7 @@ const scopes={calendar:'https://www.googleapis.com/auth/calendar.readonly',drive
 const bases={calendar:'https://www.googleapis.com/calendar/v3/',drive:'https://www.googleapis.com/drive/v3/'};
 const sessions={};let calendars=[],busy=false,attempt=0,ui=null,refresh=()=>{};
 const active=k=>!!sessions[k]&&Date.now()<sessions[k].expires;
-function show(k,s){if(ui)ui[k+'Status'].textContent=s}
+function show(k,s){if(ui){ui[k+'Status'].textContent=s;if(k==='drive')ui.syncSummary.textContent=s}}
 function buttons(){if(ui)for(const k of Object.keys(scopes))ui[k+'Button'].disabled=busy||!window.google?.accounts?.oauth2}
 function clearCalendar(){calendars=[];refresh(true)}
 async function req(k,path,params={},body,expected=sessions[k]){
@@ -89,8 +89,9 @@ function install(note,callback){
  const make=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.fontSize='13px';b.onclick=fn;return b};
  const status=()=>{const s=document.createElement('span');s.setAttribute('role','status');s.style.overflowWrap='anywhere';return s};
  const calendarButton=make('連接 Google 行事曆',()=>authorize('calendar')),driveButton=make('啟用雲端同步',()=>authorize('drive')),calendarStatus=status(),driveStatus=status(),driveLink=document.createElement('a');driveLink.textContent='開啟專用資料夾';driveLink.target='_blank';driveLink.rel='noopener noreferrer';driveLink.hidden=true;
- ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink};panel.append(calendarButton,calendarStatus,driveButton,driveStatus,driveLink,make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));details.append(panel);note.append(details);buttons();
- show('calendar','正在載入 Google 登入元件…');show('drive','尚未連線');
+ const syncSummary=document.createElement('span');syncSummary.setAttribute('role','status');syncSummary.style.cssText='display:block;overflow-wrap:anywhere;font-size:12px;padding:4px';note.append(syncSummary);const syncNow=make('立即同步',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();if(!window.DayorderCloud.syncNow())authorize('drive')});note.append(syncNow);
+ ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary};panel.append(calendarButton,calendarStatus,driveButton,driveStatus,driveLink,make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));details.append(panel);note.append(details);buttons();
+ show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script)
 }
 function openPanel(){const d=document.getElementById('googleConnectionPanel');if(d)d.open=true}

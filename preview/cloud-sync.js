@@ -1,8 +1,10 @@
 (()=>{
 'use strict';
 const ROLE='dayorder-v6-snapshot',ROOT='ROOT',MAX=80*1024*1024;
-let io=null,conn=null,working=false,stopped=false;
-const status=s=>conn?.status(s);
+let io=null,conn=null,working=false,stopped=false,lastChange='',lastCheck='',pending=false;
+const status=s=>{conn?.status(s);};
+const stamp=()=>new Date().toLocaleTimeString('zh-TW',{hour12:false});
+function healthy(label){lastCheck=stamp();status(label+' · 檢查 '+lastCheck+(lastChange?' · 最近傳輸 '+lastChange:''))}
 const validState=s=>s&&s.version===1&&Array.isArray(s.tasks)&&Array.isArray(s.blocks)&&Array.isArray(s.categories)&&s.categories.length>0;
 function refs(state){
  const set=new Set(),stack=[state];
@@ -68,18 +70,18 @@ async function pull(c,head,l,backup){
  const data=await download(c,head);check(c);if(!io.safe())throw Error('正在編輯，已暫停下載');
  const ok=await io.adopt(l.revision,data,marker(c,head.id,l.revision+1),backup);
  if(!ok)throw Error('本機已有新的變更，未取代任何資料');
- await io.refresh();status('已載入雲端資料 · '+new Date().toLocaleTimeString('zh-TW'))
+ await io.refresh();if(io.visibleRevision()!==l.revision+1){status('雲端資料已下載至本機，等待編輯結束後更新畫面');return}lastChange=stamp();healthy('已下載其他裝置更新')
 }
 async function cycle(initial=false){
- const c=conn;if(!c||working||stopped)return;if(!c.active()){status('Google 授權已過期，請重新連線；本機資料仍保留');return}
- if(!io.safe()){if(initial)status('請先關閉編輯視窗，儲存完成後再啟用同步');return}
+ const c=conn;if(!c||stopped)return;if(working){pending=true;return}if(!c.active()){status('Google 授權已過期，請重新連線；本機資料仍保留');return}
+ if(!io.safe()){status('暫候同步：'+io.reason());return}
  working=true;
  try{
-  const m=await meta(),l=await local();if(m&&!matching(m,c))throw Error('此裝置已綁定另一個日序雲端資料夾；請使用原帳號');
+  const m=await meta(),l=await local();if(io.visibleRevision()!==l.revision){await io.refresh();if(io.visibleRevision()!==l.revision){status('本機已收到資料，等待畫面更新');return}}if(m&&!matching(m,c))throw Error('此裝置已綁定另一個日序雲端資料夾；請使用原帳號');
   const cloud=await list(c),head=cloud.head;
   check(c);if(!io.safe())return;
   if(!m){
-   if(!initial)return;
+   if(!initial){status('尚未建立同步基準，請按立即同步並確認使用哪份資料');return;}
    if(head){
     if(l.state&&!confirm('已找到雲端日序資料。下載將取代目前此裝置的本機時間表，但會保留一份本機備份；請先確認你希望以雲端版本為主。是否繼續？')){status('尚未啟用同步：未選擇使用雲端資料');return}
     await pull(c,head,l,!!l.state);return
@@ -87,26 +89,27 @@ async function cycle(initial=false){
    if(!l.state){status('雲端目前沒有資料。請先匯入 Apps Script 舊版備份，再按啟用雲端同步。');return}
    if(!confirm('雲端尚無日序資料。將以此裝置目前的資料（含附件）建立第一個雲端版本；若尚未匯入 Apps Script 備份，請取消並先匯入。是否繼續？')){status('尚未啟用同步：等待舊版備份匯入');return}
    if(!io.safe())return;
-   status('正在建立第一份雲端資料…');const id=await upload(c,ROOT,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));status('第一份雲端資料已建立');return
+   status('正在建立第一份雲端資料…');const id=await upload(c,ROOT,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('第一份雲端資料已建立');return
   }
-  if(!head||!cloud.rows.some(r=>r.id===m.head))throw Error('找不到此裝置已同步的雲端版本；停止寫入以保護資料');
+  if(!head||!cloud.rows.some(r=>r.id===m.head)){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
   const changed=l.revision!==m.localRevision,remoteChanged=head.id!==m.head;
   if(changed&&remoteChanged)throw Error('本機與另一裝置都有新變更，已停止同步。請匯出本機備份，不會覆寫任何雲端版本');
   if(remoteChanged){await pull(c,head,l,false);return}
   if(changed){
-   status('正在上傳新版本…');const id=await upload(c,head.id,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));status('已同步至 Drive · '+new Date().toLocaleTimeString('zh-TW'));return
+   status('正在上傳新版本…');const id=await upload(c,head.id,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('已上傳至 Drive');return
   }
-  status('雲端同步已開啟 · '+new Date().toLocaleTimeString('zh-TW'))
- }catch(e){if(conn===c){const msg=e.message||String(e);if(/分歧|都有新變更|找不到此裝置|另一個日序|版本鏈|清單異常|格式不符|附件缺失/.test(msg))stopped=true;status('同步暫停：'+msg)}}finally{working=false}
+  healthy('雲端同步已開啟')
+ }catch(e){if(conn===c){const msg=e.message||String(e);if(/分歧|都有新變更|找不到此裝置|另一個日序|版本鏈|清單異常|格式不符|附件缺失/.test(msg))stopped=true;status('同步暫停：'+msg)}}finally{working=false;if(pending){pending=false;setTimeout(()=>cycle(),500)}}
 }
-function install(adapter){io=adapter;window.addEventListener('online',()=>cycle());document.addEventListener('visibilitychange',()=>{if(!document.hidden)cycle()});setInterval(()=>{if(!document.hidden)cycle()},30000)}
-async function connect(c){if(working){c.status('目前正在同步，請稍後重試');return}conn=c;stopped=false;await cycle(true)}
+function install(adapter){io=adapter;window.addEventListener('online',()=>cycle());window.addEventListener('focus',()=>cycle());document.addEventListener('visibilitychange',()=>{if(!document.hidden)cycle()});setInterval(()=>{if(!document.hidden)cycle()},5000)}
+async function connect(c){if(working){c.status('目前正在同步，請稍後重試');return}conn=c;stopped=false;lastChange='';lastCheck='';await cycle(true)}
 function disconnect(){conn=null;stopped=false}
 function kick(){if(conn&&!stopped)queueMicrotask(()=>cycle())}
+function syncNow(){if(!conn||!conn.active())return false;if(stopped){status('同步已暫停以保護資料；請先匯出備份並確認衝突原因');return true}if(working){status('正在同步，完成後將再次檢查');pending=true;return true}status('正在檢查雲端資料…');cycle(true);return true}
 async function exportPrevious(){
  const b=await io.read('cloud-sync-backup');if(!b?.state){alert('沒有啟用同步前的本機備份');return}
  const data=await content(b,ROOT);const stack=[data.state];while(stack.length){const o=stack.pop();if(!o||typeof o!=='object')continue;if(Array.isArray(o)){stack.push(...o);continue}if(o.ref&&data.media[o.ref])o.data=data.media[o.ref];for(const v of Object.values(o))if(v&&typeof v==='object')stack.push(v)}
  const u=URL.createObjectURL(new Blob([JSON.stringify(data.state)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='日序-同步前本機備份.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)
 }
-window.DayorderCloud={install,connect,disconnect,kick,exportPrevious};
+window.DayorderCloud={install,connect,disconnect,kick,syncNow,exportPrevious};
 })();
