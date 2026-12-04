@@ -51,19 +51,20 @@ async function prepareDrive(session){
  const email=about.user?.emailAddress||'Google 帳號';
  const primary=calendars.find(c=>c.primary)?.id;
  if(primary&&about.user?.emailAddress&&primary.toLowerCase()!==email.toLowerCase())throw Error('請使用和 Google 行事曆相同的主要帳號');
- const query={q:"trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='dayorderRole' and value='v6-root' } and 'me' in owners",fields:'nextPageToken,files(id,name,webViewLink)',pageSize:100,spaces:'drive'};
+ const query={q:"trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='dayorderRole' and value='v6-root' } and 'me' in owners",fields:'nextPageToken,files(id,name,webViewLink,shared)',pageSize:100,spaces:'drive'};
  let folders=await all('drive','files',query,'files',session);
  if(folders.length>1)throw Error('找到多個日序專用資料夾，為避免選錯，停止設定。');
  if(!folders.length){
-  if(!confirm('將在 '+email+' 的私人 Google Drive 建立「日序 Dayorder v6」專用資料夾。僅建立資料夾，不匯入或上傳任何正式資料。確定建立？')){show('drive','已授權，尚未建立資料夾');return}
-  const f=await req('drive','files',{fields:'id,name,webViewLink'},{name:'日序 Dayorder v6',mimeType:'application/vnd.google-apps.folder',appProperties:{dayorderRole:'v6-root'}},session);
+  if(!confirm('將在 '+email+' 的私人 Google Drive 建立「日序 Dayorder v6」專用資料夾。先建立私人資料夾，是否上傳本機資料會另外詢問。確定建立？')){show('drive','已授權，尚未建立資料夾');return}
+  const f=await req('drive','files',{fields:'id,name,webViewLink,shared'},{name:'日序 Dayorder v6',mimeType:'application/vnd.google-apps.folder',appProperties:{dayorderRole:'v6-root'}},session);
   folders=await all('drive','files',query,'files',session);
   if(folders.length>1)throw Error('發現多個新資料夾，未選擇任何資料夾。');
   if(!folders.length)folders=[f];
  }
- const folder=folders[0];if(!folder?.id)throw Error('無法確認資料夾');
- show('drive','專用資料夾已就緒：'+folder.name+'（'+email+'）。尚未啟用行程與附件同步。');
+ const folder=folders[0];if(!folder?.id||folder.shared)throw Error('無法確認私人專用資料夾，或資料夾已共用；停止同步');
+ show('drive','專用資料夾已就緒：'+folder.name+'（'+email+'）。正在準備雲端同步。');
  const link=ui.driveLink;link.href='https://drive.google.com/drive/folders/'+encodeURIComponent(folder.id);link.hidden=false;
+ await window.DayorderCloud.connect({folderId:folder.id,account:email,token:session.token,active:()=>sessions.drive===session&&active('drive'),status:s=>show('drive',s)});
 }
 function authorize(k){
  if(busy||!window.google?.accounts?.oauth2)return;
@@ -79,7 +80,7 @@ function authorize(k){
   }catch(e){if(id===attempt){show(k,'連線失敗：'+e.message);delete sessions[k];if(k==='calendar')clearCalendar()}}finally{finish()}
  }});client.requestAccessToken({prompt:'select_account'})}catch(e){show(k,'無法開啟 Google 授權：'+e.message);finish()}
 }
-function disconnect(){++attempt;busy=false;delete sessions.calendar;delete sessions.drive;clearCalendar();ui.driveLink.hidden=true;show('calendar','本次連線已中斷');show('drive','尚未連線');buttons()}
+function disconnect(){window.DayorderCloud.disconnect();++attempt;busy=false;delete sessions.calendar;delete sessions.drive;clearCalendar();ui.driveLink.hidden=true;show('calendar','本次連線已中斷');show('drive','尚未連線');buttons()}
 function install(note,callback){
  refresh=callback;
  const details=document.createElement('details');details.id='googleConnectionPanel';details.style.cssText='display:block;text-align:center;margin:4px auto';
@@ -87,8 +88,8 @@ function install(note,callback){
  const panel=document.createElement('div');panel.style.cssText='display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;padding:8px 0';
  const make=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.fontSize='13px';b.onclick=fn;return b};
  const status=()=>{const s=document.createElement('span');s.setAttribute('role','status');s.style.overflowWrap='anywhere';return s};
- const calendarButton=make('連接 Google 行事曆',()=>authorize('calendar')),driveButton=make('設定 Drive 專用資料夾',()=>authorize('drive')),calendarStatus=status(),driveStatus=status(),driveLink=document.createElement('a');driveLink.textContent='開啟專用資料夾';driveLink.target='_blank';driveLink.rel='noopener noreferrer';driveLink.hidden=true;
- ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink};panel.append(calendarButton,calendarStatus,driveButton,driveStatus,driveLink,make('中斷本次連線',disconnect));details.append(panel);note.append(details);buttons();
+ const calendarButton=make('連接 Google 行事曆',()=>authorize('calendar')),driveButton=make('啟用雲端同步',()=>authorize('drive')),calendarStatus=status(),driveStatus=status(),driveLink=document.createElement('a');driveLink.textContent='開啟專用資料夾';driveLink.target='_blank';driveLink.rel='noopener noreferrer';driveLink.hidden=true;
+ ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink};panel.append(calendarButton,calendarStatus,driveButton,driveStatus,driveLink,make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));details.append(panel);note.append(details);buttons();
  show('calendar','正在載入 Google 登入元件…');show('drive','尚未連線');
  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script)
 }

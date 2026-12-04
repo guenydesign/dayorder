@@ -1,0 +1,112 @@
+(()=>{
+'use strict';
+const ROLE='dayorder-v6-snapshot',ROOT='ROOT',MAX=80*1024*1024;
+let io=null,conn=null,working=false,stopped=false;
+const status=s=>conn?.status(s);
+const validState=s=>s&&s.version===1&&Array.isArray(s.tasks)&&Array.isArray(s.blocks)&&Array.isArray(s.categories)&&s.categories.length>0;
+function refs(state){
+ const set=new Set(),stack=[state];
+ while(stack.length){const o=stack.pop();if(!o||typeof o!=='object')continue;if(Array.isArray(o)){for(const v of o)stack.push(v);continue}
+ if(typeof o.ref==='string'&&/^[a-f0-9]{64}$/.test(o.ref))set.add(o.ref);
+ for(const v of Object.values(o))if(typeof v==='object'&&v!==null)stack.push(v);
+ }return [...set].sort()
+}
+async function digest(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('')}
+async function content(local,parent){
+ if(!validState(local.state))throw Error('本機資料尚未準備完成');
+ const media={};for(const key of refs(local.state)){const data=await io.read('media:'+key);if(typeof data!=='string'||await digest(data)!==key)throw Error('本機附件缺失或驗證失敗');media[key]=data}
+ return {format:'dayorder-v6-snapshot-1',parent,state:local.state,media,created:new Date().toISOString()}
+}
+async function validate(data,parent){
+ if(data?.format!=='dayorder-v6-snapshot-1'||data.parent!==parent||!validState(data.state)||!data.media||typeof data.media!=='object'||Array.isArray(data.media))throw Error('雲端版本格式不符');
+ for(const key of refs(data.state)){const d=data.media[key];if(typeof d!=='string'||!/^data:(image|video)\/[a-z0-9.+-]+;base64,/i.test(d)||await digest(d)!==key)throw Error('雲端附件缺失或驗證失敗')}
+ return data
+}
+function check(c){if(conn!==c||!c.active())throw Error('雲端授權已過期或中斷，請重新連線')}
+async function fetchDrive(c,url,options={}){
+ check(c);const u=new URL(url);if(u.protocol!=='https:'||!['www.googleapis.com','content.googleapis.com','drive.google.com'].includes(u.hostname))throw Error('不安全的 Google API 網址');
+ const r=await fetch(u,{...options,headers:{...options.headers,Authorization:'Bearer '+c.token},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});check(c);
+ if(!r.ok)throw Error('Drive HTTP '+r.status+(r.status===401?'：請重新授權':r.status===403?'：請確認權限及儲存空間':''));
+ return r
+}
+async function list(c){
+ const rows=[];let page;do{const u=new URL('https://www.googleapis.com/drive/v3/files');const q="'"+c.folderId+"' in parents and trashed = false and appProperties has { key='dayorderRole' and value='"+ROLE+"' }";for(const [k,v] of Object.entries({q,fields:'nextPageToken,files(id,appProperties,size,shared)',pageSize:'1000',spaces:'drive'}))u.searchParams.set(k,v);if(page)u.searchParams.set('pageToken',page);
+ const data=await (await fetchDrive(c,u)).json();rows.push(...(data.files||[]));page=data.nextPageToken}while(page);
+ if(!rows.length)return {head:null,rows};
+ const ids=new Set(rows.map(r=>r.id)),parents=new Set();
+ if(ids.size!==rows.length||rows.some(r=>r.shared||!r.appProperties?.parent||r.appProperties.parent===r.id))throw Error('雲端版本清單異常，已停止同步');
+ const roots=rows.filter(r=>r.appProperties.parent===ROOT);
+ for(const r of rows){const p=r.appProperties.parent;if(p!==ROOT&&!ids.has(p))throw Error('雲端版本鏈不完整，已停止同步');parents.add(p)}
+ const heads=rows.filter(r=>!parents.has(r.id));
+ if(roots.length!==1||heads.length!==1)throw Error('偵測到多台裝置同時儲存的版本分歧，所有資料均保留；請先匯出本機備份，不會覆寫');
+ let n=heads[0],seen=new Set();const byId=new Map(rows.map(r=>[r.id,r]));
+ while(n){if(seen.has(n.id))throw Error('版本鏈循環');seen.add(n.id);n=byId.get(n.appProperties.parent)}
+ if(seen.size!==rows.length)throw Error('版本鏈不完整，已停止同步');
+ return {head:heads[0],rows}
+}
+async function download(c,file){
+ if(Number(file.size||0)>MAX)throw Error('雲端備份超過本版 80 MiB 上限，請保留原檔');
+ const u=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(file.id));u.searchParams.set('alt','media');
+ return validate(await (await fetchDrive(c,u)).json(),file.appProperties.parent)
+}
+async function upload(c,parent,local){
+ const data=await content(local,parent),blob=new Blob([JSON.stringify(data)],{type:'application/json'});
+ if(blob.size>MAX)throw Error('完整資料超過本版 80 MiB 上限；本機資料已保留，未上傳');
+ const meta={name:'日序-'+new Date().toISOString().replaceAll(':','-')+'.json',mimeType:'application/json',parents:[c.folderId],appProperties:{dayorderRole:ROLE,parent}};
+ const base='https://www.googleapis.com/upload/drive/v3/files';
+ let response;
+ if(blob.size<=5*1024*1024){const boundary='dayorder_'+crypto.randomUUID().replaceAll('-','');const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',JSON.stringify(meta),'\r\n--'+boundary+'\r\nContent-Type: application/json\r\n\r\n',blob,'\r\n--'+boundary+'--\r\n']);response=await fetchDrive(c,base+'?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})}
+ else{const init=await fetchDrive(c,base+'?uploadType=resumable&fields=id',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':'application/json','X-Upload-Content-Length':String(blob.size)},body:JSON.stringify(meta)});const location=init.headers.get('Location');if(!location)throw Error('無法取得大型備份上傳位置');response=await fetchDrive(c,location,{method:'PUT',headers:{'Content-Type':'application/json','Content-Range':'bytes 0-'+(blob.size-1)+'/'+blob.size},body:blob})}
+ const result=await response.json();if(!result.id)throw Error('未取得雲端版本編號');return result.id
+}
+async function local(){return await io.read('planner')||{revision:0,state:null}}
+async function meta(){return await io.read('cloud-sync-meta')}
+function matching(m,c){return m?.folderId===c.folderId&&m?.account===c.account}
+function marker(c,id,rev){return {folderId:c.folderId,account:c.account,head:id,localRevision:rev}}
+async function pull(c,head,l,backup){
+ if(!io.safe())throw Error('請先關閉編輯視窗並儲存本機變更，再重新連線');
+ const data=await download(c,head);check(c);if(!io.safe())throw Error('正在編輯，已暫停下載');
+ const ok=await io.adopt(l.revision,data,marker(c,head.id,l.revision+1),backup);
+ if(!ok)throw Error('本機已有新的變更，未取代任何資料');
+ await io.refresh();status('已載入雲端資料 · '+new Date().toLocaleTimeString('zh-TW'))
+}
+async function cycle(initial=false){
+ const c=conn;if(!c||working||stopped)return;if(!c.active()){status('Google 授權已過期，請重新連線；本機資料仍保留');return}
+ if(!io.safe()){if(initial)status('請先關閉編輯視窗，儲存完成後再啟用同步');return}
+ working=true;
+ try{
+  const m=await meta(),l=await local();if(m&&!matching(m,c))throw Error('此裝置已綁定另一個日序雲端資料夾；請使用原帳號');
+  const cloud=await list(c),head=cloud.head;
+  check(c);if(!io.safe())return;
+  if(!m){
+   if(!initial)return;
+   if(head){
+    if(l.state&&!confirm('已找到雲端日序資料。下載將取代目前此裝置的本機時間表，但會保留一份本機備份；請先確認你希望以雲端版本為主。是否繼續？')){status('尚未啟用同步：未選擇使用雲端資料');return}
+    await pull(c,head,l,!!l.state);return
+   }
+   if(!l.state){status('雲端目前沒有資料。請先匯入 Apps Script 舊版備份，再按啟用雲端同步。');return}
+   if(!confirm('雲端尚無日序資料。將以此裝置目前的資料（含附件）建立第一個雲端版本；若尚未匯入 Apps Script 備份，請取消並先匯入。是否繼續？')){status('尚未啟用同步：等待舊版備份匯入');return}
+   if(!io.safe())return;
+   status('正在建立第一份雲端資料…');const id=await upload(c,ROOT,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));status('第一份雲端資料已建立');return
+  }
+  if(!head||!cloud.rows.some(r=>r.id===m.head))throw Error('找不到此裝置已同步的雲端版本；停止寫入以保護資料');
+  const changed=l.revision!==m.localRevision,remoteChanged=head.id!==m.head;
+  if(changed&&remoteChanged)throw Error('本機與另一裝置都有新變更，已停止同步。請匯出本機備份，不會覆寫任何雲端版本');
+  if(remoteChanged){await pull(c,head,l,false);return}
+  if(changed){
+   status('正在上傳新版本…');const id=await upload(c,head.id,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));status('已同步至 Drive · '+new Date().toLocaleTimeString('zh-TW'));return
+  }
+  status('雲端同步已開啟 · '+new Date().toLocaleTimeString('zh-TW'))
+ }catch(e){if(conn===c){const msg=e.message||String(e);if(/分歧|都有新變更|找不到此裝置|另一個日序|版本鏈|清單異常|格式不符|附件缺失/.test(msg))stopped=true;status('同步暫停：'+msg)}}finally{working=false}
+}
+function install(adapter){io=adapter;window.addEventListener('online',()=>cycle());document.addEventListener('visibilitychange',()=>{if(!document.hidden)cycle()});setInterval(()=>{if(!document.hidden)cycle()},30000)}
+async function connect(c){if(working){c.status('目前正在同步，請稍後重試');return}conn=c;stopped=false;await cycle(true)}
+function disconnect(){conn=null;stopped=false}
+function kick(){if(conn&&!stopped)queueMicrotask(()=>cycle())}
+async function exportPrevious(){
+ const b=await io.read('cloud-sync-backup');if(!b?.state){alert('沒有啟用同步前的本機備份');return}
+ const data=await content(b,ROOT);const stack=[data.state];while(stack.length){const o=stack.pop();if(!o||typeof o!=='object')continue;if(Array.isArray(o)){stack.push(...o);continue}if(o.ref&&data.media[o.ref])o.data=data.media[o.ref];for(const v of Object.values(o))if(v&&typeof v==='object')stack.push(v)}
+ const u=URL.createObjectURL(new Blob([JSON.stringify(data.state)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='日序-同步前本機備份.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)
+}
+window.DayorderCloud={install,connect,disconnect,kick,exportPrevious};
+})();
