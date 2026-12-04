@@ -121,6 +121,31 @@ function authorize(k='both',choose=false){
  }});client.requestAccessToken(last?{login_hint:last,prompt:''}:{prompt:'select_account'})}catch(e){fail('無法開啟 Google 授權：'+e.message)}
 }
 function disconnect(){window.DayorderCloud.disconnect();++attempt;busy=false;delete sessions.calendar;delete sessions.drive;clearCalendar();ui.driveLink.hidden=true;show('calendar','本次連線已中斷');show('drive','尚未連線');buttons()}
+
+function showVersionHistory(){
+ const existing=document.getElementById('dayorderVersionHistory');
+ if(existing?.open)return;
+ if(existing)existing.remove();
+ const cloud=window.DayorderCloud;
+ const dlg=document.createElement('dialog');dlg.id='dayorderVersionHistory';dlg.setAttribute('aria-labelledby','dayorderHistoryTitle');
+ const head=document.createElement('div');head.className='do-history-head';const title=document.createElement('strong');title.id='dayorderHistoryTitle';title.textContent='雲端版本紀錄';const close=document.createElement('button');close.type='button';close.textContent='關閉';close.onclick=()=>dlg.close();head.append(title,close);
+ const desc=document.createElement('p');desc.textContent='選擇最近保留的備份。還原會取代整份日序資料，原版本會先保留。Google 行事曆原始事件不會被修改。';
+ const message=document.createElement('p');message.setAttribute('role','status');message.className='do-history-message';
+ const select=document.createElement('select');select.setAttribute('aria-label','雲端備份版本');select.size=1;
+ const preview=document.createElement('div');preview.className='do-history-preview';
+ const actions=document.createElement('div');actions.className='do-history-actions';
+ const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b};
+ let busy=false,rows=[],selected=null;
+ const refreshBtn=button('重新整理',load),exportBtn=button('下載此版本',()=>run(async()=>{await cloud.historyExport(selected);message.textContent='已要求下載選擇的備份。'})),restoreBtn=button('還原此版本',()=>run(async()=>{if(await cloud.historyRestore(selected)){dlg.close();alert('已還原至本機，並保留還原前備份。請確認雲朵狀態，等待新版本同步完成。')}else message.textContent='已取消還原，沒有變更資料。'}));restoreBtn.className='primary';
+ function controls(){select.disabled=busy||!rows.length;close.disabled=busy;refreshBtn.disabled=busy;exportBtn.disabled=busy||!selected;restoreBtn.disabled=busy||!selected||rows.find(x=>x.id===selected)?.current!==false}
+ async function run(fn){if(busy)return;busy=true;controls();message.textContent='處理中…';try{await fn()}catch(e){message.textContent=e.message||String(e)}finally{busy=false;controls()}}
+ function dateLabel(x){const d=new Date(x.created);return Number.isFinite(d.getTime())?d.toLocaleString('zh-TW'):x.created||'未標示時間'}
+ async function inspect(){selected=select.value||null;preview.textContent='';if(!selected){message.textContent='尚無可用版本。';return}const info=await cloud.historyPreview(selected);const line=document.createElement('strong');line.textContent=info.blocks+' 個行程 · '+info.tasks+' 個待辦 · '+info.media+' 個附件';preview.append(line);if(info.samples.length){const sample=document.createElement('p');sample.textContent='部分行程：'+info.samples.join('、');preview.append(sample)}message.textContent=rows.find(x=>x.id===selected)?.current?'此為目前最新雲端版本。':'確認內容後，即可下載或還原。'}
+ function load(){return run(async()=>{rows=await cloud.historyList();select.replaceChildren();for(const x of rows){const option=document.createElement('option');option.value=x.id;option.textContent=dateLabel(x)+(x.current?'（最新版本）':'');select.append(option)}if(rows.length)select.value=rows[Math.min(1,rows.length-1)].id;await inspect()})}
+ select.onchange=()=>run(inspect);actions.append(refreshBtn,exportBtn,restoreBtn);dlg.append(head,desc,select,preview,message,actions);
+ dlg.addEventListener('cancel',e=>{if(busy)e.preventDefault()});dlg.addEventListener('close',()=>dlg.remove());document.body.append(dlg);dlg.showModal();load()
+}
+
 function install(note,callback){
  refresh=callback;
  const localStatus=document.getElementById('cloudStatus'),eventStatus=document.getElementById('status');
@@ -138,11 +163,11 @@ function install(note,callback){
  section('本機資料',localLine);
  section('Google Drive',driveStatus);
  section('Google Calendar',calendarStatus,eventStatus);
- const primary=document.createElement('div');primary.className='do-sync-actions';primary.append(connectButton,syncNow,changeAccount);details.append(primary);
+ const primary=document.createElement('div');primary.className='do-sync-actions';primary.append(connectButton,syncNow,changeAccount,make('版本紀錄',showVersionHistory));details.append(primary);
  const advanced=document.createElement('details');advanced.className='do-sync-advanced';const summary=document.createElement('summary');summary.textContent='進階設定與備份';advanced.append(summary);const retentionNote=document.createElement('p');retentionNote.className='do-sync-message';retentionNote.textContent='自動保留最新 30 份雲端備份。確認資料完整後，舊版本移至垃圾桶。版本衝突時停止整理。';advanced.append(retentionNote);
  const controls=document.createElement('div');controls.className='do-sync-actions';controls.append(calendarButton,driveButton,driveLink,make('採用雲端版本（保留本機備份）',()=>window.DayorderCloud.useCloud()),make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));advanced.append(controls);details.append(advanced);
  note.prepend(details);
- const menu=document.getElementById('settingsMenu');if(menu)menu.append(make('Google 連線與同步',openPanel));
+ const menu=document.getElementById('settingsMenu');if(menu){menu.append(make('Google 連線與同步',openPanel));menu.insertBefore(make('雲端版本紀錄',showVersionHistory),menu.querySelector('.build-label'))}
  buttons();show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script);
  setInterval(()=>{if(ui)compact()},5000)

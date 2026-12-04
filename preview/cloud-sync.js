@@ -32,7 +32,7 @@ async function fetchDrive(c,url,options={}){
  return r
 }
 async function list(c){
- const rows=[];let page;do{const u=new URL('https://www.googleapis.com/drive/v3/files');const q="'"+c.folderId+"' in parents and trashed = false and appProperties has { key='dayorderRole' and value='"+ROLE+"' }";for(const [k,v] of Object.entries({q,fields:'nextPageToken,files(id,appProperties,size,shared,parents,ownedByMe,mimeType)',pageSize:'1000',spaces:'drive'}))u.searchParams.set(k,v);if(page)u.searchParams.set('pageToken',page);
+ const rows=[];let page;do{const u=new URL('https://www.googleapis.com/drive/v3/files');const q="'"+c.folderId+"' in parents and trashed = false and appProperties has { key='dayorderRole' and value='"+ROLE+"' }";for(const [k,v] of Object.entries({q,fields:'nextPageToken,files(id,name,createdTime,appProperties,size,shared,parents,ownedByMe,mimeType)',pageSize:'1000',spaces:'drive'}))u.searchParams.set(k,v);if(page)u.searchParams.set('pageToken',page);
  const data=await (await fetchDrive(c,u)).json();rows.push(...(data.files||[]));page=data.nextPageToken}while(page);
  if(!rows.length){retention='備份 0/30 份';return {head:null,rows,chain:[],cutoff:null}}
  const ids=new Set(rows.map(r=>r.id)),parents=new Set();
@@ -178,10 +178,72 @@ async function useCloud(){
   stopped=false;initialPending=false;await io.refresh();lastChange=stamp();healthy(io.visibleRevision()===l.revision+1?'已採用雲端版本，本機備份已保留':'已下載雲端版本，等待畫面更新');
  }catch(e){if(conn===c)status('未採用雲端：'+e.message)}finally{working=false}
 }
+
+function historyConnection(){
+ const c=conn;
+ if(!c||!c.active())throw Error('請先連接原本的 Google Drive 帳號');
+ if(working)throw Error('正在同步，請稍後再試');
+ return c
+}
+async function historyList(){
+ const c=historyConnection();working=true;
+ try{
+  const m=await meta();if(m&&!matching(m,c))throw Error('此裝置已綁定其他帳號或資料夾');
+  const cloud=await list(c);check(c);
+  return cloud.chain.map((f,i)=>({id:f.id,created:f.createdTime||f.name||'',size:Number(f.size)||0,current:i===0}))
+ }finally{working=false}
+}
+async function withHistory(id,fn){
+ const c=historyConnection();working=true;
+ try{
+  const m=await meta();if(m&&!matching(m,c))throw Error('此裝置已綁定其他帳號或資料夾');
+  const cloud=await list(c),file=cloud.chain.find(f=>f.id===id);
+  if(!file||!ownedSnapshot(c,file))throw Error('找不到私人備份，可能已超出保留範圍；請重新整理版本紀錄');
+  const data=await download(c,file);check(c);
+  return await fn(c,cloud,file,data,m)
+ }finally{working=false}
+}
+function summarizeHistory(data){
+ const s=data.state;
+ return {blocks:s.blocks.length,tasks:s.tasks.length,media:refs(s).length,created:data.created||'',samples:s.blocks.slice(0,5).map(b=>String(b.title||b.name||'未命名安排').slice(0,100))}
+}
+async function historyPreview(id){return withHistory(id,(_c,_cloud,_file,data)=>summarizeHistory(data))}
+function portableBackup(data,name){
+ const stack=[data.state];while(stack.length){const o=stack.pop();if(!o||typeof o!=='object')continue;if(Array.isArray(o)){stack.push(...o);continue}if(o.ref&&data.media[o.ref])o.data=data.media[o.ref];for(const v of Object.values(o))if(v&&typeof v==='object')stack.push(v)}
+ const u=URL.createObjectURL(new Blob([JSON.stringify(data.state)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)
+}
+async function historyExport(id){return withHistory(id,(_c,_cloud,_file,data)=>portableBackup(data,'日序-歷史備份-'+String(data.created||new Date().toISOString()).replace(/[^0-9TZ-]/g,'-')+'.json'))}
+async function historyRestore(id){
+ let restored=false;
+ await withHistory(id,async(c,cloud,file,data,m)=>{
+  if(!io.safe())throw Error('請先關閉行程編輯並完成本機儲存');
+  const l=await local();
+  if(!m||!matching(m,c)||m.head!==cloud.head?.id||m.localRevision!==l.revision||io.visibleRevision()!==l.revision||stopped)throw Error('請先完成目前版本同步並處理衝突，再還原歷史版本；不會覆蓋未同步的資料');
+  if(file.id===cloud.head.id)throw Error('選擇的已是最新雲端版本');
+  await content(l,ROOT);
+  const info=summarizeHistory(data),current=summarizeHistory({state:l.state,media:{}});
+  const date=new Date(data.created||file.createdTime||'');
+  if(!confirm(['確定還原整份日序資料？', '選擇版本：'+(Number.isFinite(date.getTime())?date.toLocaleString('zh-TW'):file.name||'歷史版本'), '目前：'+current.blocks+' 個行程、'+current.tasks+' 個待辦', '還原：'+info.blocks+' 個行程、'+info.tasks+' 個待辦、'+info.media+' 個附件', '', '這會取代目前所有日序資料（不修改 Google Calendar 原始事件）。目前版本仍在 Drive，且會先保存本機備份。還原結果將作為新版本同步。'].join('\n')))return;
+  const verify=await list(c);check(c);
+  if(verify.head?.id!==cloud.head.id||!verify.chain.some(f=>f.id===file.id))throw Error('確認期間雲端版本已變動，請重新選擇');
+  const now=await local(),mark=await meta();
+  if(!io.safe()||now.revision!==l.revision||io.visibleRevision()!==l.revision||!matching(mark,c)||mark.head!==m.head||mark.localRevision!==m.localRevision)throw Error('確認期間本機版本已變動，未還原任何資料');
+  // Adopt the selected data and backup the prior local state atomically.
+  // Retain the current head and its old revision as the sync baseline.
+  // The restored state is a local change, so cycle uploads a new child, never rewrites a historical file.
+  const ok=await io.adopt(l.revision,data,marker(c,cloud.head.id,l.revision),true);
+  if(!ok)throw Error('本機已有新變更，未還原資料');
+  restored=true;stopped=false;initialPending=false;
+  await io.refresh();status('已還原歷史版本，本機備份已保留；等待上傳新版本');
+ });
+ if(restored&&conn?.active())kick();
+ return restored
+}
+
 async function exportPrevious(){
  const b=await io.read('cloud-sync-backup');if(!b?.state){alert('沒有啟用同步前的本機備份');return}
  const data=await content(b,ROOT);const stack=[data.state];while(stack.length){const o=stack.pop();if(!o||typeof o!=='object')continue;if(Array.isArray(o)){stack.push(...o);continue}if(o.ref&&data.media[o.ref])o.data=data.media[o.ref];for(const v of Object.values(o))if(v&&typeof v==='object')stack.push(v)}
  const u=URL.createObjectURL(new Blob([JSON.stringify(data.state)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='日序-同步前本機備份.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)
 }
-window.DayorderCloud={install,connect,disconnect,kick,syncNow,exportPrevious,connected,useCloud};
+window.DayorderCloud={install,connect,disconnect,kick,syncNow,exportPrevious,connected,useCloud,historyList,historyPreview,historyExport,historyRestore};
 })();
