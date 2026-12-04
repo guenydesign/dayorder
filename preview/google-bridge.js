@@ -18,7 +18,7 @@ function compact(){
  ui.syncSummary.textContent=label+(state==='synced'&&!active('calendar')?' · 行事曆未連線':'');ui.syncSummary.dataset.state=state;
  ui.syncSummary.title=drive+' · '+cal;
  ui.connectButton.textContent=active('calendar')&&active('drive')?'重新連接 Google':'連接 Google';
- ui.connectButton.hidden=good&&active('calendar')&&!issue;
+ ui.connectButton.hidden=good&&active('calendar')&&!issue;ui.quickConnect.hidden=active('drive');ui.quickConnect.disabled=busy||!window.google?.accounts?.oauth2;
  const icon=document.getElementById('mobileSyncToggle');
  if(icon){
   icon.dataset.cloudState=state;
@@ -134,7 +134,7 @@ function install(note,callback){
  const calendarButton=make('單獨連接行事曆',()=>authorize('calendar')),driveButton=make('單獨連接 Drive',()=>authorize('drive')),calendarStatus=status(),driveStatus=status(),driveLink=document.createElement('a');driveLink.textContent='開啟專用資料夾';driveLink.target='_blank';driveLink.rel='noopener noreferrer';driveLink.hidden=true;
  const connectButton=make('連接 Google',()=>authorize('both')),changeAccount=make('選擇 Google 帳號',()=>authorize('both',true));
  const syncNow=make('立即同步',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();if(!window.DayorderCloud.syncNow())authorize('both')});
- ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,connectButton,changeAccount};
+ const quickConnect=make('連線',()=>authorize('both'));quickConnect.id='quickGoogleConnect';quickConnect.title='一鍵連接 Google Calendar 與 Drive';quickConnect.setAttribute('aria-label',quickConnect.title);const cloudIcon=document.getElementById('mobileSyncToggle');if(cloudIcon)cloudIcon.after(quickConnect);ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,connectButton,changeAccount,quickConnect};
  section('本機資料',localLine);
  section('Google Drive',driveStatus);
  section('Google Calendar',calendarStatus,eventStatus);
