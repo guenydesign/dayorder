@@ -1,1 +1,14 @@
-const CACHE='dayorder-pwa-preview-v1';const STATIC=['./','./index.html','./preview/boot.js','./preview/assets.b64','./manifest.webmanifest','./icon.svg','./icon-180.png'];self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(STATIC))));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('dayorder-pwa-preview-')&&k!==CACHE).map(k=>caches.delete(k))))));self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||!STATIC.some(p=>new URL(p,self.registration.scope).href===e.request.url))return;e.respondWith(fetch(e.request).then(r=>{if(r.ok){const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy)).catch(()=>{})}return r}).catch(()=>caches.match(e.request).then(r=>r||Response.error())))})
+const CACHE='dayorder-pwa-preview-6.0.1-preview';
+const STATIC=['./','./index.html','./preview/boot.js?v=6.0.1-preview','./preview/assets.b64?v=6.0.1-preview','./manifest.webmanifest','./icon.svg','./icon-180.png'];
+const root=new URL('./',self.registration.scope);
+const index=new URL('./index.html',root).href;
+const assets=new Set(STATIC.map(p=>new URL(p,root).href));
+self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(STATIC.map(p=>new Request(new URL(p,root),{cache:'reload'})));await self.skipWaiting()})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const key of await caches.keys()){if(key.startsWith('dayorder-pwa-preview-')&&key!==CACHE)await caches.delete(key)}await self.clients.claim()})()));
+self.addEventListener('fetch',event=>{
+ const req=event.request;if(req.method!=='GET')return;
+ const url=new URL(req.url);const nav=req.mode==='navigate'&&url.origin===root.origin&&(url.pathname===root.pathname||url.pathname===new URL(index).pathname);
+ if(!nav&&!assets.has(url.href))return;
+ const cacheKey=nav?index:req.url;
+ event.respondWith((async()=>{const cache=await caches.open(CACHE);try{const response=await fetch(req,{cache:'no-store'});if(response.ok){try{await cache.put(cacheKey,response.clone())}catch(e){}return response}if(response.status<500)return response;return (await cache.match(cacheKey))||response}catch(e){return (await cache.match(cacheKey))||Response.error()}})())
+});
