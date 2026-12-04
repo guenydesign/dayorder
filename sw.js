@@ -1,5 +1,5 @@
-const CACHE='dayorder-pwa-preview-6.0.2-preview';
-const STATIC=['./','./index.html','./preview/boot.js?v=6.0.2-preview','./preview/assets.b64?v=6.0.2-preview','./manifest.webmanifest','./icon.svg','./icon-180.png'];
+const CACHE='dayorder-pwa-preview-6.0.4-preview';
+const STATIC=['./','./index.html','./preview/boot.js?v=6.0.4-preview','./preview/assets.b64?v=6.0.4-preview','./manifest.webmanifest','./icon.svg','./icon-180.png'];
 const root=new URL('./',self.registration.scope);
 const index=new URL('./index.html',root).href;
 const assets=new Set(STATIC.map(p=>new URL(p,root).href));
