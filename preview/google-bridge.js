@@ -18,7 +18,7 @@ function compact(){
  ui.syncSummary.textContent=label+(state==='synced'&&!active('calendar')?' · 行事曆未連線':'');ui.syncSummary.dataset.state=state;
  ui.syncSummary.title=drive+' · '+cal;
  ui.connectButton.textContent=active('calendar')&&active('drive')?'重新連接 Google':'連接 Google';
- ui.connectButton.hidden=good&&active('calendar')&&!issue;ui.quickConnect.hidden=active('drive');ui.quickConnect.disabled=busy||!window.google?.accounts?.oauth2;
+ ui.connectButton.hidden=good&&active('calendar')&&!issue;ui.quickConnect.hidden=active('drive')&&active('calendar');ui.quickConnect.disabled=busy||!window.google?.accounts?.oauth2;
  const icon=document.getElementById('mobileSyncToggle');
  if(icon){
   icon.dataset.cloudState=state;
