@@ -4,9 +4,13 @@ const CLIENT_ID='673233004732-sj69u7ddosrgvmtok4n7tdrc6psbgtt8.apps.googleuserco
 const scopes={calendar:'https://www.googleapis.com/auth/calendar.readonly',drive:'https://www.googleapis.com/auth/drive.file'};
 const bases={calendar:'https://www.googleapis.com/calendar/v3/',drive:'https://www.googleapis.com/drive/v3/'};
 const sessions={};let calendars=[],busy=false,attempt=0,ui=null,refresh=()=>{};
+const ACCOUNT_KEY='dayorder-google-account-hint';
+function hint(){try{return localStorage.getItem(ACCOUNT_KEY)||''}catch(e){return ''}}
+function remember(email){if(email&&email.includes('@'))try{localStorage.setItem(ACCOUNT_KEY,email)}catch(e){}}
+function compact(){if(!ui)return;const drive=ui.driveStatus.textContent,cal=ui.calendarStatus.textContent;const good=/^(雲端同步已開啟|已上傳至 Drive|已下載其他裝置更新|第一份雲端資料已建立|已採用雲端版本)/.test(drive)&&active('drive');const issue=/暫停|失敗|過期|衝突|未採用/.test(drive+' '+cal);ui.syncSummary.textContent=good?'☁ 已同步'+(active('calendar')?'':' · 行事曆未連線'):issue?'⚠ Google 連線需確認':active('drive')?'☁ 同步處理中':'☁ 尚未連線';ui.syncSummary.title=drive+' · '+cal;ui.connectButton.textContent=active('calendar')&&active('drive')?'重新連接 Google':'連接 Google';ui.connectButton.hidden=good&&active('calendar');}
 const active=k=>!!sessions[k]&&Date.now()<sessions[k].expires;
-function show(k,s){if(ui){ui[k+'Status'].textContent=s;if(k==='drive')ui.syncSummary.textContent=s}}
-function buttons(){if(ui)for(const k of Object.keys(scopes))ui[k+'Button'].disabled=busy||!window.google?.accounts?.oauth2}
+function show(k,s){if(ui){ui[k+'Status'].textContent=s;compact()}}
+function buttons(){if(ui){for(const k of Object.keys(scopes))ui[k+'Button'].disabled=busy||!window.google?.accounts?.oauth2;ui.connectButton.disabled=ui.changeAccount.disabled=busy||!window.google?.accounts?.oauth2;compact()}}
 function clearCalendar(){calendars=[];refresh(true)}
 async function req(k,path,params={},body,expected=sessions[k]){
  if(!active(k)||!expected||sessions[k]!==expected)throw Error('Google 授權已過期或連線已變更，請重新連線');
@@ -48,7 +52,7 @@ async function calendarWeek(w,ids){
 }
 async function prepareDrive(session){
  const about=await req('drive','about',{fields:'user(emailAddress)'},undefined,session);
- const email=about.user?.emailAddress||'Google 帳號';
+ const email=about.user?.emailAddress;if(!email)throw Error('無法確認 Google Drive 帳號');
  const primary=calendars.find(c=>c.primary)?.id;
  if(primary&&about.user?.emailAddress&&primary.toLowerCase()!==email.toLowerCase())throw Error('請使用和 Google 行事曆相同的主要帳號');
  const query={q:"trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='dayorderRole' and value='v6-root' } and 'me' in owners",fields:'nextPageToken,files(id,name,webViewLink,shared)',pageSize:100,spaces:'drive'};
@@ -63,36 +67,57 @@ async function prepareDrive(session){
  }
  const folder=folders[0];if(!folder?.id||folder.shared)throw Error('無法確認私人專用資料夾，或資料夾已共用；停止同步');
  show('drive','專用資料夾已就緒：'+folder.name+'（'+email+'）。正在準備雲端同步。');
+ remember(email);
  const link=ui.driveLink;link.href='https://drive.google.com/drive/folders/'+encodeURIComponent(folder.id);link.hidden=false;
  await window.DayorderCloud.connect({folderId:folder.id,account:email,token:session.token,active:()=>sessions.drive===session&&active('drive'),status:s=>show('drive',s)});
 }
-function authorize(k){
+function authorize(k='both',choose=false){
  if(busy||!window.google?.accounts?.oauth2)return;
- const id=++attempt;busy=true;buttons();show(k,'請在 Google 視窗選擇主要帳號');
+ const keys=k==='both'?['calendar','drive']:[k],requested=keys.map(x=>scopes[x]).join(' ');
+ const id=++attempt;busy=true;buttons();for(const x of keys)show(x,'請完成 Google 授權');
  const finish=()=>{if(id===attempt){busy=false;buttons()}};
- try{const client=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:scopes[k],include_granted_scopes:false,error_callback:e=>{if(id===attempt){show(k,'未完成授權：'+(e.type||'請重試'));finish()}},callback:async r=>{
+ const fail=message=>{if(id===attempt){for(const x of keys)show(x,message);openPanel();finish()}};
+ const last=choose?'':hint();
+ try{const client=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:requested,include_granted_scopes:false,error_callback:e=>fail('未完成授權：'+(e.type||'請重試')),callback:async r=>{
   if(id!==attempt)return;
-  if(r.error||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,scopes[k])){show(k,'未取得所需權限：'+(r.error||'請勾選必要權限'));finish();return}
-  const session={token:r.access_token,expires:Date.now()+Math.max(0,Number(r.expires_in||3600)-30)*1000};sessions[k]=session;
+  if(r.error||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,...keys.map(x=>scopes[x]))){fail('未取得全部所需權限：'+(r.error||'請勾選所需權限，也可分別連線'));return}
+  const session={token:r.access_token,expires:Date.now()+Math.max(0,Number(r.expires_in||3600)-30)*1000};
+  if(keys.includes('drive')){window.DayorderCloud.disconnect();ui.driveLink.hidden=true}
+  for(const x of keys)sessions[x]=session;
   try{
-   if(k==='calendar'){clearCalendar();const list=await calendarList();if(id!==attempt)return;show(k,'已連接 '+(list.find(c=>c.primary)?.id||'Google 帳號')+' · '+list.length+' 個行事曆');refresh(false)}
-   else{ui.driveLink.hidden=true;await prepareDrive(session)}
-  }catch(e){if(id===attempt){show(k,'連線失敗：'+e.message);delete sessions[k];if(k==='calendar')clearCalendar()}}finally{finish()}
- }});client.requestAccessToken({prompt:'select_account'})}catch(e){show(k,'無法開啟 Google 授權：'+e.message);finish()}
+   if(keys.includes('calendar')){
+    clearCalendar();const list=await calendarList();if(id!==attempt)return;
+    const email=list.find(c=>c.primary)?.id;show('calendar','已連接 '+(email||'Google 帳號')+' · '+list.length+' 個行事曆');
+    if(k==='calendar'&&email)remember(email);
+    refresh(false)
+   }
+   if(keys.includes('drive')){
+    try{await prepareDrive(session)}catch(e){if(id===attempt){delete sessions.drive;window.DayorderCloud.disconnect();show('drive','連線失敗：'+e.message);openPanel()}}
+   }
+  }catch(e){if(id===attempt){for(const x of keys){delete sessions[x];show(x,'連線失敗：'+e.message)}if(keys.includes('calendar'))clearCalendar();if(keys.includes('drive'))window.DayorderCloud.disconnect();openPanel()}}finally{finish()}
+ }});client.requestAccessToken(last?{login_hint:last,prompt:''}:{prompt:'select_account'})}catch(e){fail('無法開啟 Google 授權：'+e.message)}
 }
 function disconnect(){window.DayorderCloud.disconnect();++attempt;busy=false;delete sessions.calendar;delete sessions.drive;clearCalendar();ui.driveLink.hidden=true;show('calendar','本次連線已中斷');show('drive','尚未連線');buttons()}
 function install(note,callback){
  refresh=callback;
- const details=document.createElement('details');details.id='googleConnectionPanel';details.style.cssText='display:block;text-align:center;margin:4px auto';
- const summary=document.createElement('summary');summary.textContent='Google 連線';summary.style.cssText='cursor:pointer;color:#486b58;font-weight:600';details.append(summary);
+ const details=document.createElement('details');details.id='googleConnectionPanel';details.style.cssText='display:block;text-align:center;margin:0 auto';
+ const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;color:#486b58;font-weight:600';
+ const syncSummary=document.createElement('span');syncSummary.setAttribute('role','status');summary.append(syncSummary);details.append(summary);
  const panel=document.createElement('div');panel.style.cssText='display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;padding:8px 0';
- const make=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.fontSize='13px';b.onclick=fn;return b};
+ const make=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.fontSize='12px';b.onclick=fn;return b};
  const status=()=>{const s=document.createElement('span');s.setAttribute('role','status');s.style.overflowWrap='anywhere';return s};
- const calendarButton=make('連接 Google 行事曆',()=>authorize('calendar')),driveButton=make('啟用雲端同步',()=>authorize('drive')),calendarStatus=status(),driveStatus=status(),driveLink=document.createElement('a');driveLink.textContent='開啟專用資料夾';driveLink.target='_blank';driveLink.rel='noopener noreferrer';driveLink.hidden=true;
- const syncSummary=document.createElement('span');syncSummary.setAttribute('role','status');syncSummary.style.cssText='display:block;overflow-wrap:anywhere;font-size:12px;padding:4px';note.append(syncSummary);const syncNow=make('立即同步',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();if(!window.DayorderCloud.syncNow())authorize('drive')});note.append(syncNow);
- ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary};panel.append(calendarButton,calendarStatus,driveButton,driveStatus,driveLink,make('採用雲端版本（保留本機備份）',()=>window.DayorderCloud.useCloud()),make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));details.append(panel);note.append(details);buttons();
- show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
- const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script)
+ const calendarButton=make('單獨連接行事曆',()=>authorize('calendar')),driveButton=make('單獨連接 Drive',()=>authorize('drive')),calendarStatus=status(),driveStatus=status(),driveLink=document.createElement('a');driveLink.textContent='開啟專用資料夾';driveLink.target='_blank';driveLink.rel='noopener noreferrer';driveLink.hidden=true;
+ const connectButton=make('連接 Google',()=>authorize('both')),changeAccount=make('選擇 Google 帳號',()=>authorize('both',true));
+ const syncNow=make('立即同步',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();if(!window.DayorderCloud.syncNow())authorize('both')});
+ ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,connectButton,changeAccount};
+ const top=document.createElement('div');top.style.cssText='display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap';
+ top.append(connectButton,details);note.append(top);
+ panel.append(calendarStatus,driveStatus,changeAccount,calendarButton,driveButton,syncNow,driveLink,make('採用雲端版本（保留本機備份）',()=>window.DayorderCloud.useCloud()),make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));
+ details.append(panel);
+ const menu=document.getElementById('settingsMenu');if(menu)menu.append(make('Google 連線與同步',openPanel));
+ buttons();show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
+ const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script);
+ setInterval(()=>{if(ui&&(!active('calendar')||!active('drive')))compact()},5000)
 }
 function openPanel(){const d=document.getElementById('googleConnectionPanel');if(d)d.open=true}
 window.DayorderGoogle={calendarList,calendarWeek,install,active,openPanel};
