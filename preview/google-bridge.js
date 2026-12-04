@@ -139,7 +139,7 @@ function install(note,callback){
  section('Google Drive',driveStatus);
  section('Google Calendar',calendarStatus,eventStatus);
  const primary=document.createElement('div');primary.className='do-sync-actions';primary.append(connectButton,syncNow,changeAccount);details.append(primary);
- const advanced=document.createElement('details');advanced.className='do-sync-advanced';const summary=document.createElement('summary');summary.textContent='進階設定與備份';advanced.append(summary);
+ const advanced=document.createElement('details');advanced.className='do-sync-advanced';const summary=document.createElement('summary');summary.textContent='進階設定與備份';advanced.append(summary);const retentionNote=document.createElement('p');retentionNote.className='do-sync-message';retentionNote.textContent='自動保留最新 30 份雲端備份。確認資料完整後，舊版本移至垃圾桶。版本衝突時停止整理。';advanced.append(retentionNote);
  const controls=document.createElement('div');controls.className='do-sync-actions';controls.append(calendarButton,driveButton,driveLink,make('採用雲端版本（保留本機備份）',()=>window.DayorderCloud.useCloud()),make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));advanced.append(controls);details.append(advanced);
  note.prepend(details);
  const menu=document.getElementById('settingsMenu');if(menu)menu.append(make('Google 連線與同步',openPanel));

@@ -1,10 +1,10 @@
 (()=>{
 'use strict';
-const ROLE='dayorder-v6-snapshot',ROOT='ROOT',MAX=80*1024*1024;
-let io=null,conn=null,working=false,stopped=false,lastChange='',lastCheck='',pending=false,initialPending=false;
+const ROLE='dayorder-v6-snapshot',ROOT='ROOT',MAX=80*1024*1024,KEEP=30;
+let io=null,conn=null,working=false,stopped=false,lastChange='',lastCheck='',pending=false,initialPending=false,retention='';
 const status=s=>{conn?.status(s);};
 const stamp=()=>new Date().toLocaleTimeString('zh-TW',{hour12:false});
-function healthy(label){lastCheck=stamp();status(label+' · 檢查 '+lastCheck+(lastChange?' · 最近傳輸 '+lastChange:''))}
+function healthy(label){lastCheck=stamp();status(label+' · 檢查 '+lastCheck+(lastChange?' · 最近傳輸 '+lastChange:'')+(retention?' · '+retention:''))}
 const validState=s=>s&&s.version===1&&Array.isArray(s.tasks)&&Array.isArray(s.blocks)&&Array.isArray(s.categories)&&s.categories.length>0;
 function refs(state){
  const set=new Set(),stack=[state];
@@ -32,19 +32,69 @@ async function fetchDrive(c,url,options={}){
  return r
 }
 async function list(c){
- const rows=[];let page;do{const u=new URL('https://www.googleapis.com/drive/v3/files');const q="'"+c.folderId+"' in parents and trashed = false and appProperties has { key='dayorderRole' and value='"+ROLE+"' }";for(const [k,v] of Object.entries({q,fields:'nextPageToken,files(id,appProperties,size,shared)',pageSize:'1000',spaces:'drive'}))u.searchParams.set(k,v);if(page)u.searchParams.set('pageToken',page);
+ const rows=[];let page;do{const u=new URL('https://www.googleapis.com/drive/v3/files');const q="'"+c.folderId+"' in parents and trashed = false and appProperties has { key='dayorderRole' and value='"+ROLE+"' }";for(const [k,v] of Object.entries({q,fields:'nextPageToken,files(id,appProperties,size,shared,parents,ownedByMe,mimeType)',pageSize:'1000',spaces:'drive'}))u.searchParams.set(k,v);if(page)u.searchParams.set('pageToken',page);
  const data=await (await fetchDrive(c,u)).json();rows.push(...(data.files||[]));page=data.nextPageToken}while(page);
- if(!rows.length)return {head:null,rows};
+ if(!rows.length){retention='備份 0/30 份';return {head:null,rows,chain:[],cutoff:null}}
  const ids=new Set(rows.map(r=>r.id)),parents=new Set();
  if(ids.size!==rows.length||rows.some(r=>r.shared||!r.appProperties?.parent||r.appProperties.parent===r.id))throw Error('雲端版本清單異常，已停止同步');
- const roots=rows.filter(r=>r.appProperties.parent===ROOT);
- for(const r of rows){const p=r.appProperties.parent;if(p!==ROOT&&!ids.has(p))throw Error('雲端版本鏈不完整，已停止同步');parents.add(p)}
+ const roots=[];
+ for(const r of rows){
+  const p=r.appProperties.parent;
+  if(p===ROOT)roots.push(r);
+  else if(!ids.has(p)){if(r.appProperties.prunedParent!==p)throw Error('雲端版本鏈不完整，已停止同步');roots.push(r)}
+  parents.add(p)
+ }
  const heads=rows.filter(r=>!parents.has(r.id));
- if(roots.length!==1||heads.length!==1)throw Error('偵測到多台裝置同時儲存的版本分歧，所有資料均保留；請先匯出本機備份，不會覆寫');
- let n=heads[0],seen=new Set();const byId=new Map(rows.map(r=>[r.id,r]));
- while(n){if(seen.has(n.id))throw Error('版本鏈循環');seen.add(n.id);n=byId.get(n.appProperties.parent)}
+ if(roots.length!==1||heads.length!==1)throw Error('偵測到版本分歧，所有資料均保留；請先匯出本機備份，不會覆寫');
+ let n=heads[0],seen=new Set(),chain=[];const byId=new Map(rows.map(r=>[r.id,r]));
+ while(n){if(seen.has(n.id))throw Error('版本鏈循環');seen.add(n.id);chain.push(n);n=byId.get(n.appProperties.parent)}
  if(seen.size!==rows.length)throw Error('版本鏈不完整，已停止同步');
- return {head:heads[0],rows}
+ const root=chain[chain.length-1];
+ retention='備份 '+rows.length+'/'+KEEP+' 份';
+ return {head:heads[0],rows,chain,cutoff:root.appProperties.parent===ROOT?null:root.appProperties.parent}
+}
+function ownedSnapshot(c,f){
+ return f?.ownedByMe===true&&f.shared===false&&f.mimeType==='application/json'&&f.parents?.includes(c.folderId)&&f.appProperties?.dayorderRole===ROLE
+}
+async function patchFile(c,id,body){
+ const u=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id));
+ u.searchParams.set('fields','id,trashed,appProperties');
+ return (await (await fetchDrive(c,u,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json())
+}
+async function retiredBase(c,m,cloud){
+ if(!cloud.cutoff)return false;
+ if(m.head===cloud.cutoff)return true;
+ const u=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(m.head));
+ u.searchParams.set('fields','id,trashed,appProperties,parents,shared,ownedByMe,mimeType');
+ try{const f=await (await fetchDrive(c,u)).json();return ownedSnapshot(c,f)&&f.trashed===true&&f.appProperties.retiredBy==='retention-v1'}
+ catch(e){if(/HTTP 404/.test(e.message))throw Error('找不到此裝置的舊同步基準，可能已超出保留範圍；請確認後採用雲端版本（保留本機備份）');throw e}
+}
+async function prune(c,cloud,l,m){
+ if(cloud.chain.length<=KEEP||m.head!==cloud.head?.id||m.localRevision!==l.revision||!io.safe())return;
+ try{
+  await download(c,cloud.head);
+  for(let step=0;step<3;step++){
+   check(c);if(!io.safe()||(await local()).revision!==l.revision)return;
+   const current=await list(c);
+   if(current.head?.id!==m.head||current.chain.length<=KEEP)return;
+   const oldest=current.chain.at(-1),next=current.chain.at(-2);
+   if(!ownedSnapshot(c,oldest)||!ownedSnapshot(c,next)||next.appProperties.parent!==oldest.id)throw Error('無法確認備份所有權');
+   if(next.appProperties.prunedParent!==oldest.id){
+    const marked=await patchFile(c,next.id,{appProperties:{prunedParent:oldest.id}});
+    if(marked.id!==next.id||marked.appProperties?.prunedParent!==oldest.id||marked.appProperties?.parent!==oldest.id||marked.appProperties?.dayorderRole!==ROLE)throw Error('未確認保留邊界');
+   }
+   const verified=await list(c);
+   if(verified.head?.id!==m.head||verified.chain.length<=KEEP||verified.chain.at(-1)?.id!==oldest.id||verified.chain.at(-2)?.appProperties?.prunedParent!==oldest.id||!ownedSnapshot(c,verified.chain.at(-1))||!io.safe()||(await local()).revision!==l.revision)return;
+   const removed=await patchFile(c,oldest.id,{trashed:true,appProperties:{retiredBy:'retention-v1'}});
+   if(removed.id!==oldest.id||removed.trashed!==true)throw Error('未確認垃圾桶狀態');
+   const after=await list(c);
+   if(after.rows.some(f=>f.id===oldest.id)){retention+='（等待 Drive 確認）';return}
+   if(after.head?.id!==m.head||after.chain.length<=KEEP)return;
+  }
+ }catch(e){
+  if(/分歧|版本鏈|清單異常|格式不符|附件缺失/.test(e.message))throw e;
+  retention+='（整理暫候：'+e.message+'）';
+ }
 }
 async function download(c,file){
  if(Number(file.size||0)>MAX)throw Error('雲端備份超過本版 80 MiB 上限，請保留原檔');
@@ -93,18 +143,19 @@ async function cycle(initial=false){
    status('正在建立第一份雲端資料…');const id=await upload(c,ROOT,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('第一份雲端資料已建立');return
   }
   initialPending=false;
-  if(!head||!cloud.rows.some(r=>r.id===m.head)){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
+  if(!head){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
+  if(!cloud.rows.some(r=>r.id===m.head)&&!(await retiredBase(c,m,cloud))){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
   const changed=l.revision!==m.localRevision,remoteChanged=head.id!==m.head;
   if(changed&&remoteChanged)throw Error('本機與另一裝置都有新變更，已停止同步。請匯出本機備份，不會覆寫任何雲端版本');
   if(remoteChanged){await pull(c,head,l,false);return}
   if(changed){
    status('正在上傳新版本…');const id=await upload(c,head.id,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('已上傳至 Drive');return
   }
-  healthy('雲端同步已開啟')
+  await prune(c,cloud,l,m);check(c);healthy('雲端同步已開啟')
  }catch(e){if(conn===c){const msg=e.message||String(e);if(/分歧|都有新變更|找不到此裝置|另一個日序|版本鏈|清單異常|格式不符|附件缺失/.test(msg))stopped=true;status('同步暫停：'+msg)}}finally{working=false;if(pending){pending=false;setTimeout(()=>cycle(),500)}}
 }
 function install(adapter){io=adapter;window.addEventListener('online',()=>cycle());window.addEventListener('focus',()=>cycle());document.addEventListener('visibilitychange',()=>{if(!document.hidden)cycle()});setInterval(()=>{if(!document.hidden)cycle()},5000)}
-async function connect(c){if(working){c.status('目前正在同步，請稍後重試');return}conn=c;stopped=false;initialPending=true;lastChange='';lastCheck='';await cycle(true)}
+async function connect(c){if(working){c.status('目前正在同步，請稍後重試');return}conn=c;stopped=false;initialPending=true;lastChange='';lastCheck='';retention='';await cycle(true)}
 function disconnect(){conn=null;stopped=false;initialPending=false;pending=false}
 function connected(){return !!conn&&conn.active()}
 function kick(){if(conn&&!stopped)queueMicrotask(()=>cycle())}
