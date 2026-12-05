@@ -245,7 +245,21 @@ function install(note,callback){
   const ordered=groups.flat().map(id=>document.getElementById(id)).filter(n=>n?.parentElement===menu);
   const unlisted=Array.from(menu.children).filter(n=>!known.has(n.id)&&!n.classList.contains('build-label'));
   for(const n of [...ordered,...unlisted])menu.append(n);
-  for(const ids of groups.slice(1)){const first=ids.map(id=>document.getElementById(id)).find(n=>n?.parentElement===menu);first?.classList.add('do-menu-group-start')}
+  const menuIcons={"menuNew":"plus","menuSelect":"select","blockRecurringBtn":"repeat","catBtn":"palette","recoveryBtn":"history","accountBtn":"calendar","hiddenBtn":"eyeoff","hoursBtn":"clock","zoneBtn":"globe","weekStartBtn":"week","sheetImportBtn":"sheet","backupBtn":"archive","dayorderCheckUpdate":"refresh"};
+  const headings=['事件管理','Google 管理','時間表設定','資料與系統'];
+  groups.forEach((ids,index)=>{
+   const first=ids.map(id=>document.getElementById(id)).find(n=>n?.parentElement===menu);
+   if(!first)return;
+   const title=document.createElement('div');title.className='do-menu-section-title';title.textContent=headings[index];title.setAttribute('aria-hidden','true');menu.insertBefore(title,first);
+   for(const id of ids){const node=document.getElementById(id);if(node&&menuIcons[id])node.dataset.menuIcon=menuIcons[id]}
+  });
+  // Remove legacy decorative text glyphs once; dynamic labels retain their CSS icons.
+  for(const id of ['menuNew','blockRecurringBtn','catBtn','recoveryBtn','accountBtn']){
+   const node=document.getElementById(id);if(node)node.textContent=node.textContent.replace(/^[＋+↻◉↶◎]\s*/,'')
+  }
+  label.dataset.menuIcon='cloud';
+  const subIcons=['cloud','refresh','history','folder','zap','download','user','logout'];
+  Array.from(children.children).forEach((node,index)=>{node.dataset.menuIcon=subIcons[index]||'cloud'});
   // Give every device the same menu, even when it also has shortcuts on the toolbar.
   const footer=menu.querySelector('.build-label');
   const keepFooterLast=()=>{if(footer&&menu.lastElementChild!==footer)menu.append(footer)};
