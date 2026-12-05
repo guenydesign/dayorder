@@ -10,7 +10,7 @@ function remember(email){if(email&&email.includes('@'))try{localStorage.setItem(
 function compact(){
  if(!ui)return;
  const drive=ui.driveStatus.textContent,cal=ui.calendarStatus.textContent,localReason=window.dayorderSyncReason?.()||'';
- const issue=/暫停|失敗|過期|衝突|未採用|未取得|HTTP 401|HTTP 403/.test(drive+' '+cal+' '+localReason)||document.getElementById('cloudStatus')?.classList.contains('error');
+ const issue=/暫停|失敗|過期|衝突|未採用|未取得|未完成授權|無法開啟 Google 授權|無法載入 Google 登入|無法初始化|HTTP 401|HTTP 403/.test(drive+' '+cal+' '+localReason)||document.getElementById('cloudStatus')?.classList.contains('error')||document.getElementById('status')?.classList.contains('error');
  const good=/^(雲端同步已開啟|已上傳至 Drive|已下載其他裝置更新|第一份雲端資料已建立|已採用雲端版本)/.test(drive)&&active('drive');
  const localPending=localReason==='正在儲存本機變更';
  const state=issue?'issue':good&&!localPending?'synced':active('drive')||busy?'working':'offline';
@@ -99,7 +99,7 @@ function authorize(k='both',choose=false){
  const keys=k==='both'?['calendar','drive']:[k],requested=keys.map(x=>scopes[x]).join(' ');
  const id=++attempt;busy=true;buttons();for(const x of keys)show(x,'請完成 Google 授權');
  const finish=()=>{if(id===attempt){busy=false;buttons()}};
- const fail=message=>{if(id===attempt){for(const x of keys)show(x,message);openPanel();finish()}};
+ const fail=message=>{if(id===attempt){for(const x of keys)show(x,message);openPanelOnError();finish()}};
  const last=choose?'':hint();
  try{const client=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:requested,include_granted_scopes:false,error_callback:e=>fail('未完成授權：'+(e.type||'請重試')),callback:async r=>{
   if(id!==attempt)return;
@@ -115,9 +115,9 @@ function authorize(k='both',choose=false){
     refresh(false)
    }
    if(keys.includes('drive')){
-    try{await prepareDrive(session)}catch(e){if(id===attempt){delete sessions.drive;window.DayorderCloud.disconnect();show('drive','連線失敗：'+e.message);openPanel()}}
+    try{await prepareDrive(session)}catch(e){if(id===attempt){delete sessions.drive;window.DayorderCloud.disconnect();show('drive','連線失敗：'+e.message);openPanelOnError()}}
    }
-  }catch(e){if(id===attempt){for(const x of keys){delete sessions[x];show(x,'連線失敗：'+e.message)}if(keys.includes('calendar'))clearCalendar();if(keys.includes('drive'))window.DayorderCloud.disconnect();openPanel()}}finally{finish()}
+  }catch(e){if(id===attempt){for(const x of keys){delete sessions[x];show(x,'連線失敗：'+e.message)}if(keys.includes('calendar'))clearCalendar();if(keys.includes('drive'))window.DayorderCloud.disconnect();openPanelOnError()}}finally{finish()}
  }});client.requestAccessToken(last?{login_hint:last,prompt:''}:{prompt:'select_account'})}catch(e){fail('無法開啟 Google 授權：'+e.message)}
 }
 function disconnect(){window.DayorderCloud.disconnect();++attempt;busy=false;delete sessions.calendar;delete sessions.drive;clearCalendar();ui.driveLink.hidden=true;show('calendar','本次連線已中斷');show('drive','尚未連線');buttons()}
@@ -172,6 +172,7 @@ function install(note,callback){
  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script);
  setInterval(()=>{if(ui)compact()},5000)
 }
-function openPanel(){const d=document.getElementById('syncDetails'),toggle=document.getElementById('mobileSyncToggle');if(d){d.classList.add('open');toggle?.setAttribute('aria-expanded','true')}}
+function openPanelOnError(){if(!matchMedia('(max-width:780px)').matches)openPanel();else compact()}
+ function openPanel(){const d=document.getElementById('syncDetails'),toggle=document.getElementById('mobileSyncToggle');if(d){d.classList.add('open');toggle?.setAttribute('aria-expanded','true')}}
 window.DayorderGoogle={calendarList,calendarWeek,install,active,openPanel,refreshBadge:compact};
 })();
