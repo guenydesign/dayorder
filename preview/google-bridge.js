@@ -59,6 +59,8 @@ function compact(){
  ui.driveButton.hidden=!p.driveRepair;ui.calendarButton.hidden=!p.calendarRepair;
  ui.driveButton.disabled=ui.calendarButton.disabled=!available||busy;
  ui.panelSync.hidden=!active('drive')||needsMerge;ui.panelSync.disabled=busy;
+ ui.calendarSync.hidden=!active('calendar');ui.calendarSync.disabled=busy;
+ ui.localRetry.hidden=!document.getElementById('cloudStatus')?.classList.contains('error');
  ui.primary.hidden=Array.from(ui.primary.children).every(x=>x.hidden);
  ui.quickConnect.hidden=active('drive')&&active('calendar');ui.quickConnect.disabled=busy||!available;
  ui.changeAccount.disabled=busy||!available;
@@ -191,8 +193,9 @@ function showVersionHistory(){
 function install(note,callback){
  refresh=callback;
  const localStatus=document.getElementById('cloudStatus'),eventStatus=document.getElementById('status');
- const localLine=localStatus?.parentElement;
- if(!localLine||!eventStatus)throw Error('Sync status controls missing');
+ const localLine=localStatus?.parentElement,localRetry=document.getElementById('retryCloud'),calendarSync=document.getElementById('syncBtn');
+ if(!localLine||!eventStatus||!localRetry||!calendarSync)throw Error('Sync status controls missing');
+ localRetry.hidden=!localStatus.classList.contains('error');calendarSync.classList.add('do-sync-secondary');calendarSync.classList.remove('small');
  const make=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b};
  const status=()=>{const s=document.createElement('span');s.className='do-sync-message';s.setAttribute('role','status');return s};
  const details=document.createElement('section');details.id='googleConnectionPanel';details.className='do-sync-panel do-sync-compact';
@@ -214,8 +217,8 @@ function install(note,callback){
  const floatSync=make('',syncAction);floatSync.id='dayorderFloatingSync';floatSync.hidden=true;floatSync.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a5 5 0 0 1-.7-9.9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9Z"/></svg><span></span>';document.body.append(floatSync);
  const quickMerge=make('合併本機與雲端',()=>window.DayorderCloud.useCloud());quickMerge.className='primary';quickMerge.hidden=true;
  connectButton.className='primary';
- const primary=document.createElement('div');primary.className='do-sync-primary';primary.append(quickMerge,connectButton,driveButton,calendarButton,panelSync);details.append(primary);
- ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,syncGlyph,syncHint,connectButton,changeAccount,quickConnect,floatSync,quickMerge,incrementalButton,primary,panelSync,menuSync,disconnectButton,folderButton};
+ const primary=document.createElement('div');primary.className='do-sync-primary';primary.append(quickMerge,connectButton,driveButton,calendarButton,panelSync,calendarSync);details.append(primary);
+ ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,syncGlyph,syncHint,connectButton,changeAccount,quickConnect,floatSync,quickMerge,incrementalButton,primary,panelSync,menuSync,disconnectButton,folderButton,calendarSync,localRetry};
  window.addEventListener('scroll',updateFloatingSync,{passive:true});window.addEventListener('resize',updateFloatingSync,{passive:true});
  section('本機資料',localLine);section('Google Drive',driveStatus);section('Google Calendar',calendarStatus,eventStatus);
  const retentionNote=document.createElement('p');retentionNote.className='do-sync-message do-sync-retention';retentionNote.textContent='保留最近 30 個可還原版本；增量同步會定期建立完整快照並保留必要的基準檔。';more.append(retentionNote);
