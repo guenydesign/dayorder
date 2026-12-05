@@ -231,8 +231,21 @@ function install(note,callback){
   const children=document.createElement('div');children.className='do-google-menu-items';
   children.append(make('Google 連線與同步',openPanel),menuSync,make('雲端版本紀錄',showVersionHistory),folderButton,incrementalButton,make('下載本機救援備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),changeAccount,disconnectButton);
   wrap.append(label,children);
-  const calendarEntry=Array.from(menu.children).find(n=>n.tagName==='BUTTON'&&n.textContent.includes('Google 行事曆'));
-  if(calendarEntry)calendarEntry.after(wrap);else menu.prepend(wrap);
+  // Organize existing controls without replacing their listeners.
+  const hiddenEntry=document.getElementById('hiddenBtn');
+  if(hiddenEntry){hiddenEntry.textContent='管理已隱藏的 Google 事件';hiddenEntry.title='查看及恢復僅在日序隱藏的 Google 行事曆事件'}
+  menu.append(wrap);
+  const groups=[
+   ['menuNew','menuSelect','blockRecurringBtn','catBtn','recoveryBtn'],
+   ['accountBtn','hiddenBtn','dayorderGoogleMenuGroup'],
+   ['hoursBtn','zoneBtn','weekStartBtn'],
+   ['sheetImportBtn','backupBtn','dayorderCheckUpdate']
+  ];
+  const known=new Set(groups.flat());
+  const ordered=groups.flat().map(id=>document.getElementById(id)).filter(n=>n?.parentElement===menu);
+  const unlisted=Array.from(menu.children).filter(n=>!known.has(n.id)&&!n.classList.contains('build-label'));
+  for(const n of [...ordered,...unlisted])menu.append(n);
+  for(const ids of groups.slice(1)){const first=ids.map(id=>document.getElementById(id)).find(n=>n?.parentElement===menu);first?.classList.add('do-menu-group-start')}
   // Give every device the same menu, even when it also has shortcuts on the toolbar.
   const footer=menu.querySelector('.build-label');
   const keepFooterLast=()=>{if(footer&&menu.lastElementChild!==footer)menu.append(footer)};
