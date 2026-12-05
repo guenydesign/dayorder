@@ -222,10 +222,20 @@ function install(note,callback){
  details.append(more);note.prepend(details);
  const menu=document.getElementById('settingsMenu');
  if(menu){
-  const wrap=document.createElement('div');wrap.className='do-google-menu-group';
-  const label=document.createElement('span');label.className='do-google-menu-label';label.textContent='Google 與資料管理';
-  wrap.append(label,make('Google 連線與同步',openPanel),menuSync,make('雲端版本紀錄',showVersionHistory),folderButton,incrementalButton,make('下載本機救援備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),changeAccount,disconnectButton);
-  menu.insertBefore(wrap,menu.querySelector('.build-label'))
+  // Keep the original menu intact; expose the additional utilities through one visible expandable row.
+  const wrap=document.createElement('details');wrap.className='do-google-menu-group';wrap.id='dayorderGoogleMenuGroup';
+  const label=document.createElement('summary');label.className='do-google-menu-label';label.textContent='Google 與資料管理';
+  const children=document.createElement('div');children.className='do-google-menu-items';
+  children.append(make('Google 連線與同步',openPanel),menuSync,make('雲端版本紀錄',showVersionHistory),folderButton,incrementalButton,make('下載本機救援備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),changeAccount,disconnectButton);
+  wrap.append(label,children);
+  const calendarEntry=Array.from(menu.children).find(n=>n.tagName==='BUTTON'&&n.textContent.includes('Google 行事曆'));
+  if(calendarEntry)calendarEntry.after(wrap);else menu.prepend(wrap);
+  // Reset a long menu on reopening, not while the user scrolls within it.
+  let wasOpen=menu.classList.contains('open');
+  const resetMenu=()=>{const open=menu.classList.contains('open');if(open&&!wasOpen){wrap.open=false;menu.scrollTop=0}wasOpen=open};
+  new MutationObserver(resetMenu).observe(menu,{attributes:true,attributeFilter:['class']});
+  label.addEventListener('click',e=>e.stopPropagation());
+  children.addEventListener('click',e=>{if(e.target.closest('button')){wrap.open=false;menu.classList.remove('open');document.getElementById('mobileMenuToggle')?.setAttribute('aria-expanded','false')}});
  }else{
   const fallback=document.createElement('div');fallback.className='do-sync-actions';fallback.append(menuSync,make('雲端版本紀錄',showVersionHistory),folderButton,incrementalButton,make('下載本機救援備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),changeAccount,disconnectButton);more.append(fallback)
  }
