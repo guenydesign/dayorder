@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const ROLE='dayorder-v6-snapshot',ROOT='ROOT',MAX=80*1024*1024,KEEP=30;
-let io=null,conn=null,working=false,stopped=false,lastChange='',lastCheck='',pending=false,initialPending=false,retention='';
+let io=null,conn=null,working=false,mergeRequested=false,stopped=false,lastChange='',lastCheck='',pending=false,initialPending=false,retention='';
 const status=s=>{conn?.status(s);};
 const stamp=()=>new Date().toLocaleTimeString('zh-TW',{hour12:false});
 function healthy(label){lastCheck=stamp();status(label+' · 檢查 '+lastCheck+(lastChange?' · 最近傳輸 '+lastChange:'')+(retention?' · '+retention:''))}
@@ -168,7 +168,7 @@ async function mergeIndependent(c,cloud,m,l){
 }
 
 async function cycle(initial=false){
- const c=conn;if(!c||stopped)return;if(initial)initialPending=true;if(working){pending=true;return}if(!c.active()){status('Google 授權已過期，請重新連線；本機資料仍保留');return}
+ const c=conn;if(!c||stopped||mergeRequested)return;if(initial)initialPending=true;if(working){pending=true;return}if(!c.active()){status('Google 授權已過期，請重新連線；本機資料仍保留');return}
  if(!io.safe()){status('暫候同步：'+io.reason()+'，完成後自動重試');return}
  working=true;
  try{
@@ -312,9 +312,20 @@ async function mergeBase(c,cloud,m){
 }
 async function useCloud(){
  const c=conn;if(!c||!c.active()){alert('請先連接原 Google Drive 帳號');return}
- if(working||!io.safe()){alert('請先關閉編輯視窗並完成本機儲存及同步');return}
- working=true;let adopted=false;
+ if(mergeRequested){return}
+ mergeRequested=true;let adopted=false,ownsWorking=false;
  try{
+  // A stopped cloud sync is exactly when explicit merging is needed.
+  // Pause further automatic cycles and let any in-flight request settle first.
+  const deadline=Date.now()+10000;
+  while(working){
+   check(c);
+   if(Date.now()>=deadline)throw Error('目前有其他雲端作業尚未完成，請結束該作業後再次按合併');
+   await new Promise(resolve=>setTimeout(resolve,150));
+  }
+  check(c);working=true;ownsWorking=true;
+  await io.prepareMerge();check(c);
+  if(!io.safe())throw Error('本機尚未準備完成：'+io.reason());
   const m=await meta(),l=await local();if(m&&!matching(m,c))throw Error('此裝置綁定其他帳號或資料夾');
   if(io.visibleRevision()!==l.revision)throw Error('本機畫面尚未更新');
   const result=await list(c);if(!result.head||!ownedSnapshot(c,result.head))throw Error('沒有可確認的雲端版本');
@@ -329,13 +340,14 @@ async function useCloud(){
   const next={...remote,state:merged.state,media};await validate(next,result.head.appProperties.parent);
   if(new Blob([JSON.stringify(next)]).size>MAX)throw Error('合併資料超過 80 MiB 上限，未寫入');
   const checked=await list(c);check(c);const fresh=await local(),mark=await meta();
-  if(checked.head?.id!==result.head.id||!io.safe()||fresh.revision!==l.revision||io.visibleRevision()!==l.revision||!equalValue(mark,m))throw Error('確認期間資料已變更，請重新合併');
+  if(!io.safe())throw Error('確認後本機尚未準備完成：'+io.reason()+'；未合併');
+  if(checked.head?.id!==result.head.id||fresh.revision!==l.revision||io.visibleRevision()!==l.revision||!equalValue(mark,m))throw Error('確認期間資料已變更，請重新合併');
   const changed=!equalValue(merged.state,remote.state);
   const ok=await io.adopt(l.revision,next,marker(c,result.head.id,changed?l.revision:l.revision+1),true);if(!ok)throw Error('本機已變更，未寫入');
   adopted=true;stopped=false;initialPending=false;await io.refresh();lastChange=stamp();
   if(changed)status('已合併本機與雲端，備份已保留；等待上傳新版本');else healthy('雲端同步已開啟')
  }catch(e){if(conn===c){status((adopted?'合併已儲存本機：':'未合併：')+e.message);if(!adopted)alert(e.message)}}
- finally{working=false;if(adopted&&conn===c&&!stopped)kick()}
+ finally{if(ownsWorking)working=false;mergeRequested=false;if(adopted&&conn===c&&!stopped)kick()}
 }
 
 
