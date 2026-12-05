@@ -67,7 +67,7 @@ async function retiredBase(c,m,cloud){
  const u=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(m.head));
  u.searchParams.set('fields','id,trashed,appProperties,parents,shared,ownedByMe,mimeType');
  try{const f=await (await fetchDrive(c,u)).json();return ownedSnapshot(c,f)&&f.trashed===true&&f.appProperties.retiredBy==='retention-v1'}
- catch(e){if(/HTTP 404/.test(e.message))throw Error('找不到此裝置的舊同步基準，可能已超出保留範圍；請確認後採用雲端版本（保留本機備份）');throw e}
+ catch(e){if(/HTTP 404/.test(e.message))throw Error('找不到此裝置的舊同步基準，可能已超出保留範圍；請使用合併本機與雲端');throw e}
 }
 async function prune(c,cloud,l,m){
  if(cloud.chain.length<=KEEP||m.head!==cloud.head?.id||m.localRevision!==l.revision||!io.safe())return;
@@ -179,7 +179,7 @@ async function cycle(initial=false){
    if(!initialPending){status('尚未建立同步基準，請按立即同步並確認使用哪份資料');return;}
    initialPending=false;
    if(head){
-    if(l.state&&!confirm('已找到雲端日序資料。下載將取代目前此裝置的本機時間表，但會保留一份本機備份；請先確認你希望以雲端版本為主。是否繼續？')){status('尚未啟用同步：未選擇使用雲端資料');return}
+    if(l.state&&!equalValue(l.state,(await download(c,head)).state)){stopped=true;status('本機與雲端皆有資料，請使用「合併本機與雲端」；未取代本機資料');return}
     await pull(c,head,l,!!l.state);return
    }
    if(!l.state){status('雲端目前沒有資料。請先匯入 Apps Script 舊版備份，再按啟用雲端同步。');return}
@@ -191,7 +191,7 @@ async function cycle(initial=false){
   if(!head){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
   if(!cloud.rows.some(r=>r.id===m.head)&&!(await retiredBase(c,m,cloud))){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
   const changed=l.revision!==m.localRevision,remoteChanged=head.id!==m.head;
-  if(changed&&remoteChanged){if(await mergeIndependent(c,cloud,m,l))return;throw Error('本機與另一裝置都有新變更，無法安全自動合併。請匯出本機備份，再選擇雲端版本並補匯所需項目；不會覆寫任何雲端版本')}
+  if(changed&&remoteChanged){if(await mergeIndependent(c,cloud,m,l))return;throw Error('本機與另一裝置都有新變更，請使用「合併本機與雲端」確認兩邊修改；不會覆寫任何雲端版本')}
   if(remoteChanged){await pull(c,head,l,false);return}
   if(changed){
    status('正在上傳新版本…');const id=await upload(c,head.id,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('已上傳至 Drive');return
@@ -205,24 +205,139 @@ function disconnect(){conn=null;stopped=false;initialPending=false;pending=false
 function connected(){return !!conn&&conn.active()}
 function kick(){if(conn&&!stopped)queueMicrotask(()=>cycle())}
 function syncNow(){if(!conn||!conn.active())return false;if(stopped){status('同步已暫停以保護資料；請先匯出備份並確認衝突原因');return true}if(working){status('正在同步，完成後將再次檢查');pending=true;return true}status('正在檢查雲端資料…');cycle(true);return true}
+
+// Explicit three-way merge; never infer deletions without a common ancestor.
+const collections={blocks:'id',tasks:'id',categories:'id',series:'id',blockSeries:'id',hiddenGoogle:'key',googleSeriesColors:'seriesTime',blockSkips:'value',recovery:'id'};
+const maps=new Set(['dailyNotes','googleColors','cloudCalendars','weeklyCalendars']);
+const labels={blocks:'事件',tasks:'待辦',categories:'分類',series:'重複待辦',blockSeries:'固定安排',hiddenGoogle:'隱藏事件',googleSeriesColors:'系列顏色',blockSkips:'略過紀錄',recovery:'復原紀錄',dailyNotes:'每日筆記',googleColors:'Google 顏色',cloudCalendars:'行事曆顯示',weeklyCalendars:'每週行事曆顯示',title:'名稱',notes:'備註',media:'附件',time:'日期與時間',links:'連結',recurrence:'重複規則',source:'來源關聯',zone:'待辦位置',done:'完成狀態',category:'分類'};
+const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+function indexMerge(field,list){
+ const result=new Map(),kind=collections[field];
+ if(list===undefined)return result;
+ if(!Array.isArray(list))throw Error('資料格式不符：'+field);
+ for(const x of list){
+  const k=kind==='value'?x:kind==='seriesTime'?x&&typeof x.seriesKey==='string'&&Number.isFinite(x.from)?JSON.stringify([x.seriesKey,x.from]):null:x?.[kind];
+  if(typeof k!=='string'||!k||result.has(k))throw Error('資料識別碼重複或不完整：'+field);
+  result.set(k,x)
+ }return result
+}
+function buildMerge(base,l,r,choices=[]){
+ if(!validState(l)||!validState(r)||(base&&!validState(base)))throw Error('合併資料格式不符');
+ const known=!!base,conflicts=[],copy=x=>x===undefined?undefined:structuredClone(x);
+ function pick(a,b,c,label){
+  if(equalValue(b,c))return copy(b);
+  if(known){if(equalValue(b,a))return copy(c);if(equalValue(c,a))return copy(b)}
+  else{if(b===undefined)return copy(c);if(c===undefined)return copy(b)}
+  const i=conflicts.length;conflicts.push({label,local:b,remote:c});return copy(choices[i]==='local'?b:c)
+ }
+ function mapMerge(a,b,c,label,deep=false){
+  if(equalValue(b,c)||(known&&(equalValue(a,b)||equalValue(a,c))))return pick(a,b,c,label);
+  if(!object(b)||!object(c)||(a!==undefined&&!object(a)))return pick(a,b,c,label);
+  const entries=[];
+  for(const k of new Set([...Object.keys(c),...Object.keys(b),...Object.keys(a||{})])){
+   const path=label+' / '+k,v=deep?mapMerge(a?.[k],b[k],c[k],path):pick(a?.[k],b[k],c[k],path);
+   if(v!==undefined)entries.push([k,v])
+  }return Object.fromEntries(entries)
+ }
+ function record(field,a,b,c,label){
+  if(equalValue(b,c)||(known&&(equalValue(a,b)||equalValue(a,c)))||!known||!object(a)||!object(b)||!object(c)||!['blocks','tasks'].includes(field))return pick(a,b,c,label);
+  const groups=field==='blocks'?{time:['date','start','end','allDay','recordTimeZone'],links:['link','links'],recurrence:['blockSeriesId','occurrenceWeek','seriesTouched'],source:['sourceGoogleKey','sourceGoogleWeek','taskId']}:{zone:['zone','recordTimeZone'],recurrence:['seriesId','occurrenceWeek','skipped','touched']};
+  const used=new Set(Object.values(groups).flat()),entries=[],extract=(x,ks)=>Object.fromEntries(ks.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));
+  for(const [g,ks] of Object.entries(groups))entries.push(...Object.entries(pick(extract(a,ks),extract(b,ks),extract(c,ks),label+' / '+labels[g])));
+  for(const k of new Set([...Object.keys(c),...Object.keys(b),...Object.keys(a)])){
+   if(used.has(k))continue;const v=pick(a[k],b[k],c[k],label+' / '+(labels[k]||k));if(v!==undefined)entries.push([k,v])
+  }return Object.fromEntries(entries)
+ }
+ const entries=[];
+ for(const field of new Set([...Object.keys(r),...Object.keys(l),...Object.keys(base||{})])){
+  const a=base?.[field],b=l[field],c=r[field],label=labels[field]||field;let v;
+  if(Object.hasOwn(collections,field)){
+   const am=indexMerge(field,a),bm=indexMerge(field,b),cm=indexMerge(field,c);v=[];
+   const order=known&&equalValue(a,c)?[...bm.keys(),...cm.keys(),...am.keys()]:[...cm.keys(),...bm.keys(),...am.keys()];
+   for(const k of new Set(order)){
+    const row=bm.get(k)||cm.get(k)||am.get(k),name=row?.title||row?.name||row?.label||row?.date||row?.zone||String(k).slice(0,100);
+    const item=record(field,am.get(k),bm.get(k),cm.get(k),label+'：'+name);
+    if(item!==undefined)v.push(item)
+   }
+   if(field==='recovery')v=v.sort((x,y)=>String(y.at||'').localeCompare(String(x.at||''))).slice(0,30)
+  }else if(maps.has(field))v=mapMerge(a,b,c,label,field==='weeklyCalendars');
+  else if(field==='lastBlockCategory')v=copy(b===undefined?c:b);
+  else v=pick(a,b,c,label);
+  if(v!==undefined)entries.push([field,v])
+ }return {state:Object.fromEntries(entries),conflicts}
+}
+function verifyMerged(s){
+ if(!validState(s))throw Error('合併結果格式不符');
+ for(const field of Object.keys(collections))indexMerge(field,s[field]);
+ const cats=indexMerge('categories',s.categories),tasks=indexMerge('tasks',s.tasks),series=indexMerge('series',s.series),rules=indexMerge('blockSeries',s.blockSeries);
+ const fail=x=>{throw Error(x+'，未合併；兩邊資料仍保留。請先整理相關項目再試')};
+ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ for(const field of ['blocks','tasks','series','blockSeries'])for(const x of s[field]||[])if(typeof x.title!=='string'||!cats.has(x.category))fail('名稱格式或分類關聯不完整');
+ const occurrences=new Set(),sources=new Set();
+ for(const t of s.tasks)if(t.seriesId){const k=JSON.stringify(['task',t.seriesId,t.occurrenceWeek]);if(!series.has(t.seriesId)||!date(t.occurrenceWeek)||occurrences.has(k))fail('重複待辦關聯異常');occurrences.add(k)}
+ for(const b of s.blocks){
+  if(!date(b.date)||!Number.isInteger(b.start)||!Number.isInteger(b.end)||b.start<0||b.end>1440||b.start>=b.end)fail('事件時間不完整');
+  if(b.taskId&&!tasks.has(b.taskId))fail('事件連結的待辦已不存在');
+  if(b.blockSeriesId){const k=JSON.stringify(['block',b.blockSeriesId,b.occurrenceWeek]);if(!rules.has(b.blockSeriesId)||!date(b.occurrenceWeek)||occurrences.has(k))fail('固定安排關聯異常');occurrences.add(k)}
+  if(b.sourceGoogleKey){const k=JSON.stringify([b.sourceGoogleKey,b.sourceGoogleWeek||b.date]);if(sources.has(k))fail('同一 Google 事件被重複記錄');sources.add(k)}
+ }
+ if(s.lastBlockCategory&&!cats.has(s.lastBlockCategory))s.lastBlockCategory=null
+}
+function reviewMerge(plan,known){
+ return new Promise((resolve,reject)=>{
+  const d=document.createElement('dialog');d.id='dayorderMergeReview';d.setAttribute('aria-label','合併本機與雲端');d.style.cssText='width:min(600px,calc(100vw - 20px));max-width:calc(100vw - 20px);max-height:85dvh;overflow:auto;padding:16px;box-sizing:border-box';
+  const el=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n};
+  const choices=Array(plan.conflicts.length).fill(null),head=el('h3','合併本機與雲端'),list=el('div'),actions=el('div'),cancel=el('button','取消'),apply=el('button','確認合併');
+  apply.className='primary';apply.disabled=choices.some(x=>!x);cancel.type=apply.type='button';actions.style.cssText='display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:0;background:white;padding:10px 0';
+  const format=x=>x===undefined?'（已刪除／不存在）':typeof x==='string'?x||'（空白）':JSON.stringify(x,(k,v)=>k==='data'&&typeof v==='string'?'[原始附件保留]':v,2);
+  for(const [i,c] of plan.conflicts.entries()){
+   const group=el('fieldset');group.style.cssText='border:1px solid #dce5dd;border-radius:8px;margin:8px 0;padding:8px;min-width:0';group.append(el('legend',c.label));
+   for(const [value,name,data] of [['local','保留本機',c.local],['remote','保留雲端',c.remote]]){
+    const label=el('label'),radio=el('input'),pre=el('pre',format(data));radio.type='radio';radio.name='merge-'+i;radio.value=value;label.style.display='block';pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;font:12px/1.4 system-ui;background:#f5f7f5;padding:6px';
+    radio.onchange=()=>{choices[i]=value;apply.disabled=choices.some(x=>!x)};label.append(radio,document.createTextNode(' '+name),pre);group.append(label)
+   }list.append(group)
+  }
+  let done=false;const finish=v=>{if(done)return;done=true;if(d.open)d.close();d.remove();resolve(v)};
+  cancel.onclick=()=>finish(null);apply.onclick=()=>{if(!choices.some(x=>!x))finish(choices.slice())};d.addEventListener('cancel',e=>{e.preventDefault();finish(null)});d.addEventListener('close',()=>finish(null));
+  actions.append(cancel,apply);d.append(head,el('p',known?'依共同版本合併兩邊獨立的新增、編輯與刪除。':'找不到共同版本：保留不同識別碼的項目，不推測刪除。'),el('p',plan.conflicts.length?'請逐一選擇 '+plan.conflicts.length+' 個衝突項目。':'沒有需要手動選擇的衝突。'),list,el('p','合併前保留本機完整備份，雲端原版本不會改寫。'),actions);document.body.append(d);try{d.showModal()}catch(e){d.remove();reject(e)}
+ })
+}
+async function mergeBase(c,cloud,m){
+ if(!m?.head)return null;
+ const f=cloud.chain.find(x=>x.id===m.head);if(f){if(!ownedSnapshot(c,f))throw Error('無法確認共同備份所有權');return download(c,f)}
+ if(!cloud.cutoff)return null;
+ const u=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(m.head));u.searchParams.set('fields','id,trashed,appProperties,parents,shared,ownedByMe,mimeType,size');
+ let old;try{old=await (await fetchDrive(c,u)).json()}catch(e){if(/HTTP 404/.test(e.message))return null;throw e}
+ return ownedSnapshot(c,old)&&old.trashed===true&&old.appProperties.retiredBy==='retention-v1'&&old.appProperties.parent?download(c,old):null
+}
 async function useCloud(){
- const c=conn;if(!c||!c.active()){alert('請先啟用雲端同步並選擇原本帳號');return}
- if(working||!io.safe()){alert('請先關閉編輯視窗，等待本機儲存及同步完成，再試一次');return}
- working=true;
+ const c=conn;if(!c||!c.active()){alert('請先連接原 Google Drive 帳號');return}
+ if(working||!io.safe()){alert('請先關閉編輯視窗並完成本機儲存及同步');return}
+ working=true;let adopted=false;
  try{
   const m=await meta(),l=await local();if(m&&!matching(m,c))throw Error('此裝置綁定其他帳號或資料夾');
-  if(io.visibleRevision()!==l.revision)throw Error('本機畫面尚未更新，請先等待更新完成');
-  const result=await list(c);if(!result.head)throw Error('雲端目前沒有可採用的資料');
-  const latest=await download(c,result.head);check(c);
-  const count=x=>(x?.blocks?.length||0)+' 個時間安排、'+(x?.tasks?.length||0)+' 個待辦';
-  if(!confirm('採用目前 Drive 的雲端版本？\n本機：'+count(l.state)+'\n雲端：'+count(latest.state)+'\n\n本機完整資料將先保留在此裝置的備份中，然後替換目前畫面。不會修改或刪除任何雲端檔案。請確認雲端是你要的版本。'))return;
-  if(l.state)await content(l,ROOT);
-  const verify=await list(c);check(c);if(verify.head?.id!==result.head.id)throw Error('雲端在確認期間又有變更，請重新確認');
-  if(!io.safe()||io.visibleRevision()!==l.revision)throw Error('本機正在編輯，未取代資料');
-  const ok=await io.adopt(l.revision,latest,marker(c,result.head.id,l.revision+1),!!l.state);if(!ok)throw Error('本機已有新變更，未取代資料');
-  stopped=false;initialPending=false;await io.refresh();lastChange=stamp();healthy(io.visibleRevision()===l.revision+1?'已採用雲端版本，本機備份已保留':'已下載雲端版本，等待畫面更新');
- }catch(e){if(conn===c)status('未採用雲端：'+e.message)}finally{working=false}
+  if(io.visibleRevision()!==l.revision)throw Error('本機畫面尚未更新');
+  const result=await list(c);if(!result.head||!ownedSnapshot(c,result.head))throw Error('沒有可確認的雲端版本');
+  const remote=await download(c,result.head);check(c);
+  if(!l.state){await pull(c,result.head,l,false);stopped=false;initialPending=false;return}
+  const localData=await content(l,ROOT),ancestor=m&&m.localRevision===l.revision?localData:await mergeBase(c,result,m);
+  const plan=buildMerge(ancestor?.state||null,l.state,remote.state),choices=await reviewMerge(plan,!!ancestor);
+  if(choices===null){status('已取消合併，本機與雲端資料未變更');return}
+  check(c);const merged=buildMerge(ancestor?.state||null,l.state,remote.state,choices);verifyMerged(merged.state);
+  const allMedia={...remote.media,...localData.media},media={};
+  for(const key of refs(merged.state)){if(typeof allMedia[key]!=='string')throw Error('合併結果缺少附件');media[key]=allMedia[key]}
+  const next={...remote,state:merged.state,media};await validate(next,result.head.appProperties.parent);
+  if(new Blob([JSON.stringify(next)]).size>MAX)throw Error('合併資料超過 80 MiB 上限，未寫入');
+  const checked=await list(c);check(c);const fresh=await local(),mark=await meta();
+  if(checked.head?.id!==result.head.id||!io.safe()||fresh.revision!==l.revision||io.visibleRevision()!==l.revision||!equalValue(mark,m))throw Error('確認期間資料已變更，請重新合併');
+  const changed=!equalValue(merged.state,remote.state);
+  const ok=await io.adopt(l.revision,next,marker(c,result.head.id,changed?l.revision:l.revision+1),true);if(!ok)throw Error('本機已變更，未寫入');
+  adopted=true;stopped=false;initialPending=false;await io.refresh();lastChange=stamp();
+  if(changed)status('已合併本機與雲端，備份已保留；等待上傳新版本');else healthy('雲端同步已開啟')
+ }catch(e){if(conn===c){status((adopted?'合併已儲存本機：':'未合併：')+e.message);if(!adopted)alert(e.message)}}
+ finally{working=false;if(adopted&&conn===c&&!stopped)kick()}
 }
+
 
 function historyConnection(){
  const c=conn;
