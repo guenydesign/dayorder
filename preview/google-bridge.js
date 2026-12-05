@@ -261,19 +261,24 @@ function install(note,callback){
   const subIcons=['cloud','refresh','history','folder','zap','download','user','logout'];
   Array.from(children.children).forEach((node,index)=>{node.dataset.menuIcon=subIcons[index]||'cloud'});
   // Give every device the same menu, even when it also has shortcuts on the toolbar.
-  const footer=menu.querySelector('.build-label');
-  const keepFooterLast=()=>{if(footer&&menu.lastElementChild!==footer)menu.append(footer)};
+  // Keep update access visible at the end even on short phone screens.
+  const buildLabel=menu.querySelector('.build-label'),updateEntry=document.getElementById('dayorderCheckUpdate');
+  const footer=document.createElement('div');footer.className='do-menu-sticky-footer';
+  if(updateEntry)footer.append(updateEntry);
+  if(buildLabel)footer.append(buildLabel);
+  const keepFooterLast=()=>{if(menu.lastElementChild!==footer)menu.append(footer)};
   keepFooterLast();
   let wasOpen=menu.classList.contains('open');
   const fitMenu=()=>{
    if(!menu.classList.contains('open'))return;
    const r=menu.getBoundingClientRect(),vv=window.visualViewport;
-   const bottom=vv?vv.offsetTop+vv.height:window.innerHeight;
-   menu.style.maxHeight=Math.max(80,Math.floor(bottom-r.top-12))+'px';
+   const bottom=vv?Math.min(window.innerHeight,vv.offsetTop+vv.height):window.innerHeight;
+   menu.style.maxHeight=Math.max(80,Math.floor(bottom-Math.max(0,r.top)-16))+'px';
   };
   const resetMenu=()=>{const open=menu.classList.contains('open');if(open&&!wasOpen){wrap.open=false;menu.scrollTop=0}wasOpen=open;if(open)fitMenu();keepFooterLast()};
   new MutationObserver(resetMenu).observe(menu,{attributes:true,attributeFilter:['class'],childList:true});
   window.addEventListener('resize',fitMenu,{passive:true});
+  window.addEventListener('scroll',fitMenu,{passive:true});
   window.visualViewport?.addEventListener('resize',fitMenu,{passive:true});
   window.visualViewport?.addEventListener('scroll',fitMenu,{passive:true});
   wrap.addEventListener('toggle',fitMenu);
