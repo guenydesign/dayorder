@@ -31,6 +31,7 @@ function compact(){
  const label={issue:'Google 連線需確認',synced:'已同步',working:'同步處理中',offline:'尚未連線'}[state];
  ui.syncSummary.textContent=label+(state==='synced'&&!active('calendar')?' · 行事曆未連線':'');ui.syncSummary.dataset.state=state;
  ui.syncSummary.title=drive+' · '+cal;
+ ui.incrementalButton.hidden=!!window.DayorderCloud?.incrementalActive();ui.incrementalButton.disabled=!active('drive');
  const f=ui.floatSync;f.dataset.state=state;const actionLabel=needsMerge&&active('drive')?'處理同步衝突':expired||(!active('drive')&&state==='offline')?'重新連線':state==='issue'?'同步需確認':state==='working'?'同步中…':'已同步';if(f.querySelector('span').textContent!==actionLabel)f.querySelector('span').textContent=actionLabel;f.title=actionLabel+' · '+drive+' · '+cal;f.setAttribute('aria-label',f.title);ui.quickMerge.hidden=!(needsMerge&&active('drive'));updateFloatingSync();
  ui.connectButton.textContent=active('calendar')&&active('drive')?'重新連接 Google':'連接 Google';
  ui.connectButton.hidden=good&&active('calendar')&&!issue;ui.quickConnect.hidden=active('drive')&&active('calendar');ui.quickConnect.disabled=busy||!window.google?.accounts?.oauth2;
@@ -156,7 +157,7 @@ function showVersionHistory(){
  async function run(fn){if(busy)return;busy=true;controls();message.textContent='處理中…';try{await fn()}catch(e){message.textContent=e.message||String(e)}finally{busy=false;controls()}}
  function dateLabel(x){const d=new Date(x.created);return Number.isFinite(d.getTime())?d.toLocaleString('zh-TW'):x.created||'未標示時間'}
  async function inspect(){selected=select.value||null;preview.textContent='';if(!selected){message.textContent='尚無可用版本。';return}const info=await cloud.historyPreview(selected);const line=document.createElement('strong');line.textContent=info.blocks+' 個行程 · '+info.tasks+' 個待辦 · '+info.media+' 個附件';preview.append(line);if(info.samples.length){const sample=document.createElement('p');sample.textContent='部分行程：'+info.samples.join('、');preview.append(sample)}message.textContent=rows.find(x=>x.id===selected)?.current?'此為目前最新雲端版本。':'確認內容後，即可下載或還原。'}
- function load(){return run(async()=>{rows=await cloud.historyList();select.replaceChildren();for(const x of rows){const option=document.createElement('option');option.value=x.id;option.textContent=dateLabel(x)+(x.current?'（最新版本）':'');select.append(option)}if(rows.length)select.value=rows[Math.min(1,rows.length-1)].id;await inspect()})}
+ function load(){return run(async()=>{rows=await cloud.historyList();select.replaceChildren();for(const x of rows){const option=document.createElement('option');option.value=x.id;option.textContent=dateLabel(x)+(x.kind==='delta'?' · 增量':x.kind==='checkpoint'?' · 完整':'')+(x.current?'（最新版本）':'');select.append(option)}if(rows.length)select.value=rows[Math.min(1,rows.length-1)].id;await inspect()})}
  select.onchange=()=>run(inspect);actions.append(refreshBtn,exportBtn,restoreBtn);dlg.append(head,desc,select,preview,message,actions);
  dlg.addEventListener('cancel',e=>{if(busy)e.preventDefault()});dlg.addEventListener('close',()=>dlg.remove());document.body.append(dlg);dlg.showModal();load()
 }
@@ -176,7 +177,7 @@ function install(note,callback){
  const syncNow=make('立即同步',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();if(!window.DayorderCloud.syncNow())authorize('both')});
  const quickConnect=make('連線',()=>authorize('both'));quickConnect.id='quickGoogleConnect';quickConnect.title='一鍵連接 Google Calendar 與 Drive';quickConnect.setAttribute('aria-label',quickConnect.title);const cloudIcon=document.getElementById('mobileSyncToggle');if(cloudIcon)cloudIcon.after(quickConnect);
  const floatSync=make('',syncAction);floatSync.id='dayorderFloatingSync';floatSync.hidden=true;floatSync.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a5 5 0 0 1-.7-9.9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9Z"/></svg><span></span>';document.body.append(floatSync);
- const quickMerge=make('處理同步衝突',()=>window.DayorderCloud.useCloud());quickMerge.className='primary';quickMerge.hidden=true;ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,connectButton,changeAccount,quickConnect,floatSync,quickMerge};
+ const quickMerge=make('處理同步衝突',()=>window.DayorderCloud.useCloud());quickMerge.className='primary';quickMerge.hidden=true;ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,connectButton,changeAccount,quickConnect,floatSync,quickMerge,incrementalButton:make('啟用增量同步（所有裝置更新後）',()=>window.DayorderCloud.enableIncremental())};
  if(cloudIcon)cloudIcon.addEventListener('click',e=>{if(window.DayorderCloud?.needsMerge()&&active('drive')){e.preventDefault();e.stopImmediatePropagation();window.DayorderCloud.useCloud()}},true);
  window.addEventListener('scroll',updateFloatingSync,{passive:true});window.addEventListener('resize',updateFloatingSync,{passive:true});
  section('本機資料',localLine);
@@ -184,7 +185,7 @@ function install(note,callback){
  section('Google Calendar',calendarStatus,eventStatus);
  const primary=document.createElement('div');primary.className='do-sync-actions';primary.append(connectButton,syncNow,quickMerge,changeAccount,make('版本紀錄',showVersionHistory));details.append(primary);
  const advanced=document.createElement('details');advanced.className='do-sync-advanced';const summary=document.createElement('summary');summary.textContent='進階設定與備份';advanced.append(summary);const retentionNote=document.createElement('p');retentionNote.className='do-sync-message';retentionNote.textContent='保留最近 30 個可還原版本。增量同步啟用後會定期建立完整快照，並保留還原所需的基準檔。啟用前請更新所有裝置。';advanced.append(retentionNote);
- const controls=document.createElement('div');controls.className='do-sync-actions';controls.append(make('啟用增量同步（所有裝置更新後）',()=>window.DayorderCloud.enableIncremental()),calendarButton,driveButton,driveLink,make('合併本機與雲端',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();window.DayorderCloud.useCloud()}),make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));advanced.append(controls);details.append(advanced);
+ const controls=document.createElement('div');controls.className='do-sync-actions';controls.append(ui.incrementalButton,calendarButton,driveButton,driveLink,make('合併本機與雲端',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();window.DayorderCloud.useCloud()}),make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));advanced.append(controls);details.append(advanced);
  note.prepend(details);
  const menu=document.getElementById('settingsMenu');if(menu){menu.append(make('Google 連線與同步',openPanel));menu.insertBefore(make('雲端版本紀錄',showVersionHistory),menu.querySelector('.build-label'))}
  buttons();show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
