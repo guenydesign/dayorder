@@ -230,10 +230,23 @@ function install(note,callback){
   wrap.append(label,children);
   const calendarEntry=Array.from(menu.children).find(n=>n.tagName==='BUTTON'&&n.textContent.includes('Google 行事曆'));
   if(calendarEntry)calendarEntry.after(wrap);else menu.prepend(wrap);
-  // Reset a long menu on reopening, not while the user scrolls within it.
+  // Give every device the same menu, even when it also has shortcuts on the toolbar.
+  const footer=menu.querySelector('.build-label');
+  const keepFooterLast=()=>{if(footer&&menu.lastElementChild!==footer)menu.append(footer)};
+  keepFooterLast();
   let wasOpen=menu.classList.contains('open');
-  const resetMenu=()=>{const open=menu.classList.contains('open');if(open&&!wasOpen){wrap.open=false;menu.scrollTop=0}wasOpen=open};
-  new MutationObserver(resetMenu).observe(menu,{attributes:true,attributeFilter:['class']});
+  const fitMenu=()=>{
+   if(!menu.classList.contains('open'))return;
+   const r=menu.getBoundingClientRect(),vv=window.visualViewport;
+   const bottom=vv?vv.offsetTop+vv.height:window.innerHeight;
+   menu.style.maxHeight=Math.max(80,Math.floor(bottom-r.top-12))+'px';
+  };
+  const resetMenu=()=>{const open=menu.classList.contains('open');if(open&&!wasOpen){wrap.open=false;menu.scrollTop=0}wasOpen=open;if(open)fitMenu();keepFooterLast()};
+  new MutationObserver(resetMenu).observe(menu,{attributes:true,attributeFilter:['class'],childList:true});
+  window.addEventListener('resize',fitMenu,{passive:true});
+  window.visualViewport?.addEventListener('resize',fitMenu,{passive:true});
+  window.visualViewport?.addEventListener('scroll',fitMenu,{passive:true});
+  wrap.addEventListener('toggle',fitMenu);
   label.addEventListener('click',e=>e.stopPropagation());
   children.addEventListener('click',e=>{if(e.target.closest('button')){wrap.open=false;menu.classList.remove('open');document.getElementById('mobileMenuToggle')?.setAttribute('aria-expanded','false')}});
  }else{
