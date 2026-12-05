@@ -233,7 +233,7 @@ function install(note,callback){
   wrap.append(label,children);
   // Organize existing controls without replacing their listeners.
   const hiddenEntry=document.getElementById('hiddenBtn');
-  if(hiddenEntry){hiddenEntry.textContent='管理已隱藏的 Google 事件';hiddenEntry.title='查看及恢復僅在日序隱藏的 Google 行事曆事件'}
+  if(hiddenEntry){hiddenEntry.textContent='已隱藏事件';hiddenEntry.title='查看及恢復僅在日序隱藏的 Google 行事曆事件'}
   menu.append(wrap);
   const groups=[
    ['menuNew','menuSelect','blockRecurringBtn','catBtn','recoveryBtn'],
