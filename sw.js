@@ -1,5 +1,5 @@
-const CACHE='dayorder-pwa-preview-6.0.36';
-const STATIC=['./','./index.html','./preview/boot.js?v=6.0.36','./preview/assets.b64?v=6.0.36','./preview/google-bridge.js?v=6.0.36','./preview/cloud-sync.js?v=6.0.36','./manifest.webmanifest','./dayorder-flat-180.png','./dayorder-flat-192.png','./dayorder-flat-512.png'];
+const CACHE='dayorder-pwa-preview-6.0.37';
+const STATIC=['./','./index.html','./preview/boot.js?v=6.0.37','./preview/assets.b64?v=6.0.37','./preview/google-bridge.js?v=6.0.37','./preview/cloud-sync.js?v=6.0.37','./manifest.webmanifest','./dayorder-flat-180.png','./dayorder-flat-192.png','./dayorder-flat-512.png'];
 const root=new URL('./',self.registration.scope);
 const index=new URL('./index.html',root).href;
 const assets=new Set(STATIC.map(p=>new URL(p,root).href));
