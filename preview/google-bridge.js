@@ -7,16 +7,31 @@ const sessions={};let calendars=[],busy=false,attempt=0,ui=null,refresh=()=>{};
 const ACCOUNT_KEY='dayorder-google-account-hint';
 function hint(){try{return localStorage.getItem(ACCOUNT_KEY)||''}catch(e){return ''}}
 function remember(email){if(email&&email.includes('@'))try{localStorage.setItem(ACCOUNT_KEY,email)}catch(e){}}
+
+function syncAction(){
+ if(window.DayorderCloud?.needsMerge()&&active('drive')){window.DayorderCloud.useCloud();return}
+ if(!active('drive')||!active('calendar')){authorize('both');return}
+ if(ui.floatSync.dataset.state==='issue'){
+  openPanel();document.getElementById('googleConnectionPanel')?.scrollIntoView({block:'nearest',behavior:'smooth'});return
+ }
+ window.DayorderCloud.syncNow()
+}
+function updateFloatingSync(){
+ if(!ui?.floatSync)return;
+ const top=document.querySelector('.topbar')?.getBoundingClientRect();
+ ui.floatSync.hidden=!!top&&top.bottom>0&&ui.floatSync.dataset.state!=='issue';
+}
 function compact(){
  if(!ui)return;
  const drive=ui.driveStatus.textContent,cal=ui.calendarStatus.textContent,localReason=window.dayorderSyncReason?.()||'';
- const issue=/暫停|失敗|過期|衝突|未採用|未合併|未取得|未完成授權|無法開啟 Google 授權|無法載入 Google 登入|無法初始化|HTTP 401|HTTP 403/.test(drive+' '+cal+' '+localReason)||document.getElementById('cloudStatus')?.classList.contains('error')||document.getElementById('status')?.classList.contains('error');
+ const needsMerge=!!window.DayorderCloud?.needsMerge(),expired=!!((sessions.drive&&!active('drive'))||(sessions.calendar&&!active('calendar')));const issue=needsMerge||expired||/暫停|失敗|過期|衝突|未採用|未合併|未取得|未完成授權|無法開啟 Google 授權|無法載入 Google 登入|無法初始化|HTTP 401|HTTP 403/.test(drive+' '+cal+' '+localReason)||document.getElementById('cloudStatus')?.classList.contains('error')||document.getElementById('status')?.classList.contains('error');
  const good=/^(雲端同步已開啟|已上傳至 Drive|已下載其他裝置更新|第一份雲端資料已建立|已採用雲端版本)/.test(drive)&&active('drive');
  const localPending=localReason==='正在儲存本機變更';
  const state=issue?'issue':good&&!localPending?'synced':active('drive')||busy?'working':'offline';
  const label={issue:'Google 連線需確認',synced:'已同步',working:'同步處理中',offline:'尚未連線'}[state];
  ui.syncSummary.textContent=label+(state==='synced'&&!active('calendar')?' · 行事曆未連線':'');ui.syncSummary.dataset.state=state;
  ui.syncSummary.title=drive+' · '+cal;
+ const f=ui.floatSync;f.dataset.state=state;const actionLabel=needsMerge&&active('drive')?'處理同步衝突':expired||(!active('drive')&&state==='offline')?'重新連線':state==='issue'?'同步需確認':state==='working'?'同步中…':'已同步';if(f.querySelector('span').textContent!==actionLabel)f.querySelector('span').textContent=actionLabel;f.title=actionLabel+' · '+drive+' · '+cal;f.setAttribute('aria-label',f.title);ui.quickMerge.hidden=!(needsMerge&&active('drive'));updateFloatingSync();
  ui.connectButton.textContent=active('calendar')&&active('drive')?'重新連接 Google':'連接 Google';
  ui.connectButton.hidden=good&&active('calendar')&&!issue;ui.quickConnect.hidden=active('drive')&&active('calendar');ui.quickConnect.disabled=busy||!window.google?.accounts?.oauth2;
  const icon=document.getElementById('mobileSyncToggle');
@@ -159,18 +174,22 @@ function install(note,callback){
  const calendarButton=make('單獨連接行事曆',()=>authorize('calendar')),driveButton=make('單獨連接 Drive',()=>authorize('drive')),calendarStatus=status(),driveStatus=status(),driveLink=document.createElement('a');driveLink.textContent='開啟專用資料夾';driveLink.target='_blank';driveLink.rel='noopener noreferrer';driveLink.hidden=true;
  const connectButton=make('連接 Google',()=>authorize('both')),changeAccount=make('選擇 Google 帳號',()=>authorize('both',true));
  const syncNow=make('立即同步',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();if(!window.DayorderCloud.syncNow())authorize('both')});
- const quickConnect=make('連線',()=>authorize('both'));quickConnect.id='quickGoogleConnect';quickConnect.title='一鍵連接 Google Calendar 與 Drive';quickConnect.setAttribute('aria-label',quickConnect.title);const cloudIcon=document.getElementById('mobileSyncToggle');if(cloudIcon)cloudIcon.after(quickConnect);ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,connectButton,changeAccount,quickConnect};
+ const quickConnect=make('連線',()=>authorize('both'));quickConnect.id='quickGoogleConnect';quickConnect.title='一鍵連接 Google Calendar 與 Drive';quickConnect.setAttribute('aria-label',quickConnect.title);const cloudIcon=document.getElementById('mobileSyncToggle');if(cloudIcon)cloudIcon.after(quickConnect);
+ const floatSync=make('',syncAction);floatSync.id='dayorderFloatingSync';floatSync.hidden=true;floatSync.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a5 5 0 0 1-.7-9.9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9Z"/></svg><span></span>';document.body.append(floatSync);
+ const quickMerge=make('處理同步衝突',()=>window.DayorderCloud.useCloud());quickMerge.className='primary';quickMerge.hidden=true;ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,connectButton,changeAccount,quickConnect,floatSync,quickMerge};
+ if(cloudIcon)cloudIcon.addEventListener('click',e=>{if(window.DayorderCloud?.needsMerge()&&active('drive')){e.preventDefault();e.stopImmediatePropagation();window.DayorderCloud.useCloud()}},true);
+ window.addEventListener('scroll',updateFloatingSync,{passive:true});window.addEventListener('resize',updateFloatingSync,{passive:true});
  section('本機資料',localLine);
  section('Google Drive',driveStatus);
  section('Google Calendar',calendarStatus,eventStatus);
- const primary=document.createElement('div');primary.className='do-sync-actions';primary.append(connectButton,syncNow,changeAccount,make('版本紀錄',showVersionHistory));details.append(primary);
+ const primary=document.createElement('div');primary.className='do-sync-actions';primary.append(connectButton,syncNow,quickMerge,changeAccount,make('版本紀錄',showVersionHistory));details.append(primary);
  const advanced=document.createElement('details');advanced.className='do-sync-advanced';const summary=document.createElement('summary');summary.textContent='進階設定與備份';advanced.append(summary);const retentionNote=document.createElement('p');retentionNote.className='do-sync-message';retentionNote.textContent='自動保留最新 30 份雲端備份。確認資料完整後，舊版本移至垃圾桶。版本衝突時停止整理。';advanced.append(retentionNote);
  const controls=document.createElement('div');controls.className='do-sync-actions';controls.append(calendarButton,driveButton,driveLink,make('合併本機與雲端',()=>{if(document.activeElement?.dataset?.noteDate)document.activeElement.blur();window.DayorderCloud.useCloud()}),make('下載同步前本機備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),make('中斷本次連線',disconnect));advanced.append(controls);details.append(advanced);
  note.prepend(details);
  const menu=document.getElementById('settingsMenu');if(menu){menu.append(make('Google 連線與同步',openPanel));menu.insertBefore(make('雲端版本紀錄',showVersionHistory),menu.querySelector('.build-label'))}
  buttons();show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script);
- setInterval(()=>{if(ui)compact()},5000)
+ setInterval(()=>{if(ui)compact()},3000)
 }
 function openPanelOnError(){if(!matchMedia('(max-width:780px)').matches)openPanel();else compact()}
  function openPanel(){const d=document.getElementById('syncDetails'),toggle=document.getElementById('mobileSyncToggle');if(d){d.classList.add('open');toggle?.setAttribute('aria-expanded','true')}}
