@@ -1,12 +1,13 @@
 (()=>{
 'use strict';
+const DEMO=location.pathname.endsWith('/demo.html');
 const CLIENT_ID='673233004732-sj69u7ddosrgvmtok4n7tdrc6psbgtt8.apps.googleusercontent.com';
 const scopes={calendar:'https://www.googleapis.com/auth/calendar.readonly',drive:'https://www.googleapis.com/auth/drive.file'};
 const bases={calendar:'https://www.googleapis.com/calendar/v3/',drive:'https://www.googleapis.com/drive/v3/'};
 const sessions={};let calendars=[],busy=false,attempt=0,ui=null,refresh=()=>{};
 const ACCOUNT_KEY='dayorder-google-account-hint';
-function hint(){try{return localStorage.getItem(ACCOUNT_KEY)||''}catch(e){return ''}}
-function remember(email){if(email&&email.includes('@'))try{localStorage.setItem(ACCOUNT_KEY,email)}catch(e){}}
+function hint(){if(DEMO)return '';try{return localStorage.getItem(ACCOUNT_KEY)||''}catch(e){return ''}}
+function remember(email){if(DEMO)return;if(email&&email.includes('@'))try{localStorage.setItem(ACCOUNT_KEY,email)}catch(e){}}
 
 function syncAction(){
  if(window.DayorderCloud?.needsMerge()&&active('drive')){window.DayorderCloud.useCloud();return}
@@ -51,7 +52,7 @@ function compact(){
  const drive=ui.driveStatus.textContent,cal=ui.calendarStatus.textContent,localReason=window.dayorderSyncReason?.()||'';
  const rev=window.DayorderCloud?.syncState?.()||{};
  const p=syncPresentation({drive,cal,localReason,revisionConfirmed:rev.confirmed,revisionPending:rev.pending,revisionChecking:rev.checking,localError:document.getElementById('cloudStatus')?.classList.contains('error'),eventError:document.getElementById('status')?.classList.contains('error'),driveActive:active('drive'),calendarActive:active('calendar'),driveSession:!!sessions.drive,calendarSession:!!sessions.calendar,busy,needsMerge:!!window.DayorderCloud?.needsMerge()});
- const {state,label,hint,needsMerge}=p,available=!!window.google?.accounts?.oauth2;
+ const {state,label,hint,needsMerge}=p,available=DEMO||!!window.google?.accounts?.oauth2;
  ui.syncSummary.textContent=label;ui.syncSummary.dataset.state=state;ui.syncSummary.title=drive+' · '+cal;
  ui.syncHint.textContent=hint;
  const mark=state==='synced'?'<path d="m11 18 4 4 7-8" stroke-width="2.5"/>':state==='issue'?'<path d="M16 12v6" stroke-width="2.5"/><circle cx="16" cy="22" r="1.3" fill="currentColor" stroke="none"/>':state==='working'?'<path d="M16 22V13m-4 4 4-4 4 4"/>':'';
@@ -147,7 +148,7 @@ async function prepareDrive(session){
  const link=ui.driveLink;link.href='https://drive.google.com/drive/folders/'+encodeURIComponent(folder.id);link.hidden=false;
  await window.DayorderCloud.connect({folderId:folder.id,account:email,token:session.token,active:()=>sessions.drive===session&&active('drive'),status:s=>show('drive',s)});
 }
-function authorize(k='both',choose=false){
+function authorize(k='both',choose=false){if(DEMO){alert('教學模式不連接 Google。請返回正式 App 使用同步功能。');return;}
  if(busy||!window.google?.accounts?.oauth2)return;
  const keys=k==='both'?['calendar','drive']:[k],requested=keys.map(x=>scopes[x]).join(' ');
  const id=++attempt;busy=true;buttons();for(const x of keys)show(x,'請完成 Google 授權');
@@ -301,6 +302,7 @@ function install(note,callback){
   const fallback=document.createElement('div');fallback.className='do-sync-actions';fallback.append(menuSync,make('雲端版本紀錄',showVersionHistory),folderButton,incrementalButton,make('下載本機救援備份',()=>window.DayorderCloud.exportPrevious().catch(e=>alert(e.message))),changeAccount,disconnectButton);more.append(fallback)
  }
  buttons();show('calendar','正在載入 Google 登入元件…');show('drive','雲端未連線 · 目前僅本機儲存');
+ if(DEMO){show('calendar','教學模式 · 不連接 Google');show('drive','練習資料僅保留於記憶體');return;}
  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>{buttons();show('calendar',window.google?.accounts?.oauth2?'尚未連線':'Google 登入元件無法初始化')};script.onerror=()=>show('calendar','無法載入 Google 登入元件，請重新開啟日序');document.head.append(script);
  setInterval(()=>{if(ui)compact()},3000)
 }
