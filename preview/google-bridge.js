@@ -18,8 +18,13 @@ function syncAction(){
 }
 function updateFloatingSync(){
  if(!ui?.floatSync)return;
+ const vv=window.visualViewport,viewTop=vv?.offsetTop||0,viewBottom=Math.min(window.innerHeight,vv?viewTop+vv.height:window.innerHeight);
  const top=document.querySelector('.topbar')?.getBoundingClientRect();
- ui.floatSync.hidden=!!top&&top.bottom>0&&ui.floatSync.dataset.state!=='issue'&&!window.DayorderCloud?.syncState?.()?.pending;
+ const footer=ui.bottomSync,r=footer?.getClientRects().length?footer.getBoundingClientRect():null;
+ const atBottom=!!r&&r.top>=viewTop-1&&r.bottom<=viewBottom+1;
+ const urgent=ui.floatSync.dataset.state==='issue'||!!window.DayorderCloud?.syncState?.()?.pending;
+ const hide=atBottom||!!top&&top.bottom>viewTop&&!urgent;
+ if(ui.floatSync.hidden!==hide)ui.floatSync.hidden=hide;
 }
 
 const syncError=/暫停|失敗|過期|衝突|未採用|未合併|未取得|未完成授權|無法開啟 Google 授權|無法載入 Google 登入|無法初始化|HTTP 401|HTTP 403/;
@@ -54,6 +59,9 @@ function compact(){
  if(ui.syncGlyph.dataset.state!==state){ui.syncGlyph.dataset.state=state;ui.syncGlyph.innerHTML=svg}
  ui.incrementalButton.hidden=!!window.DayorderCloud?.incrementalActive();ui.incrementalButton.disabled=!active('drive');
  const f=ui.floatSync;f.dataset.state=state;if(f.querySelector('span').textContent!==p.actionLabel)f.querySelector('span').textContent=p.actionLabel;f.title=p.actionLabel+' · '+drive+' · '+cal;f.setAttribute('aria-label',f.title);
+ const bottom=ui.bottomSync;if(bottom.dataset.state!==state||!bottom.querySelector('svg')){bottom.dataset.state=state;bottom.querySelector('.do-bottom-cloud-icon').innerHTML=svg}
+ const bottomLabel=bottom.querySelector('.do-bottom-cloud-label');if(bottomLabel.textContent!==p.actionLabel)bottomLabel.textContent=p.actionLabel;
+ bottom.title=label+' · '+drive+' · '+cal;bottom.setAttribute('aria-label','Google 連線與同步：'+label);
  ui.quickMerge.hidden=!(needsMerge&&active('drive'));ui.quickMerge.disabled=busy;
  ui.connectButton.textContent=!!(sessions.drive||sessions.calendar)?'重新連接 Google':'連接 Google';
  ui.connectButton.hidden=!p.connect;ui.connectButton.disabled=!available||busy;
@@ -216,11 +224,15 @@ function install(note,callback){
  const incrementalButton=make('啟用增量同步',()=>window.DayorderCloud.enableIncremental());
  const quickConnect=make('連線',()=>authorize('both'));quickConnect.id='quickGoogleConnect';quickConnect.title='一鍵連接 Google Calendar 與 Drive';quickConnect.setAttribute('aria-label',quickConnect.title);const cloudIcon=document.getElementById('mobileSyncToggle');if(cloudIcon)cloudIcon.after(quickConnect);
  const floatSync=make('',syncAction);floatSync.id='dayorderFloatingSync';floatSync.hidden=true;floatSync.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a5 5 0 0 1-.7-9.9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9Z"/></svg><span></span>';document.body.append(floatSync);
+ const bottomSync=make('',()=>{if(matchMedia('(max-width:780px)').matches){document.getElementById('mobileSyncToggle')?.click();document.getElementById('googleConnectionPanel')?.scrollIntoView({block:'nearest',behavior:'smooth'})}else syncAction()});
+ bottomSync.id='dayorderBottomSync';bottomSync.innerHTML='<span class="do-bottom-cloud-icon"></span><span class="do-bottom-cloud-label"></span>';bottomSync.setAttribute('aria-label','Google 連線與同步');document.querySelector('.bottom-nav')?.append(bottomSync);
  const quickMerge=make('合併本機與雲端',()=>window.DayorderCloud.useCloud());quickMerge.className='primary';quickMerge.hidden=true;
  connectButton.className='primary';
  const primary=document.createElement('div');primary.className='do-sync-primary';primary.append(quickMerge,connectButton,driveButton,calendarButton,panelSync,calendarSync);details.append(primary);
- ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,syncGlyph,syncHint,connectButton,changeAccount,quickConnect,floatSync,quickMerge,incrementalButton,primary,panelSync,menuSync,disconnectButton,folderButton,calendarSync,localRetry};
+ ui={calendarButton,driveButton,calendarStatus,driveStatus,driveLink,syncSummary,syncGlyph,syncHint,connectButton,changeAccount,quickConnect,floatSync,bottomSync,quickMerge,incrementalButton,primary,panelSync,menuSync,disconnectButton,folderButton,calendarSync,localRetry};
  window.addEventListener('scroll',updateFloatingSync,{passive:true});window.addEventListener('resize',updateFloatingSync,{passive:true});
+ window.visualViewport?.addEventListener('resize',updateFloatingSync,{passive:true});window.visualViewport?.addEventListener('scroll',updateFloatingSync,{passive:true});
+ if(typeof ResizeObserver==='function'){const ro=new ResizeObserver(updateFloatingSync);const footer=document.querySelector('.bottom-nav'),layout=document.querySelector('.layout');if(footer)ro.observe(footer);if(layout)ro.observe(layout);ro.observe(bottomSync)}
  section('本機資料',localLine);section('Google Drive',driveStatus);section('Google Calendar',calendarStatus,eventStatus);
  const retentionNote=document.createElement('p');retentionNote.className='do-sync-message do-sync-retention';retentionNote.textContent='保留最近 30 個可還原版本；增量同步會定期建立完整快照並保留必要的基準檔。';more.append(retentionNote);
  details.append(more);note.prepend(details);
