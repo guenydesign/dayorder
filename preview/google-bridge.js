@@ -224,7 +224,7 @@ function install(note,callback){
  const incrementalButton=make('啟用增量同步',()=>window.DayorderCloud.enableIncremental());
  const quickConnect=make('連線',()=>authorize('both'));quickConnect.id='quickGoogleConnect';quickConnect.title='一鍵連接 Google Calendar 與 Drive';quickConnect.setAttribute('aria-label',quickConnect.title);const cloudIcon=document.getElementById('mobileSyncToggle');if(cloudIcon)cloudIcon.after(quickConnect);
  const floatSync=make('',syncAction);floatSync.id='dayorderFloatingSync';floatSync.hidden=true;floatSync.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a5 5 0 0 1-.7-9.9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9Z"/></svg><span></span>';document.body.append(floatSync);
- const bottomSync=make('',()=>{if(matchMedia('(max-width:780px)').matches){document.getElementById('mobileSyncToggle')?.click();document.getElementById('googleConnectionPanel')?.scrollIntoView({block:'nearest',behavior:'smooth'})}else syncAction()});
+ const bottomSync=make('',syncAction);
  bottomSync.id='dayorderBottomSync';bottomSync.innerHTML='<span class="do-bottom-cloud-icon"></span><span class="do-bottom-cloud-label"></span>';bottomSync.setAttribute('aria-label','Google 連線與同步');document.querySelector('.bottom-nav')?.append(bottomSync);
  const quickMerge=make('合併本機與雲端',()=>window.DayorderCloud.useCloud());quickMerge.className='primary';quickMerge.hidden=true;
  connectButton.className='primary';
