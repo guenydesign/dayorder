@@ -1,0 +1,32 @@
+{
+  "id": "./",
+  "name": "日序 Dayorder",
+  "short_name": "日序",
+  "description": "日序 Dayorder — My Weekly Planner",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f7f5",
+  "theme_color": "#486b58",
+  "icons": [
+    {
+      "src": "dayorder-mac-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "dayorder-mac-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "dayorder-mac-180.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
