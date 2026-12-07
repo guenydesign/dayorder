@@ -390,7 +390,7 @@ function buildMerge(base,l,r,choices=[]){
  }
  function record(field,a,b,c,label){
   if(equalValue(b,c)||(known&&(equalValue(a,b)||equalValue(a,c)))||!known||!object(a)||!object(b)||!object(c)||!['blocks','tasks'].includes(field))return pick(a,b,c,label);
-  const groups=field==='blocks'?{time:['date','start','end','allDay','recordTimeZone'],links:['link','links'],recurrence:['blockSeriesId','occurrenceWeek','seriesTouched'],source:['sourceGoogleKey','sourceGoogleWeek','taskId']}:{zone:['zone','recordTimeZone'],recurrence:['seriesId','occurrenceWeek','skipped','touched']};
+  const groups=field==='blocks'?{time:['date','start','end','allDay','recordTimeZone','clockTimeZone'],links:['link','links'],recurrence:['blockSeriesId','occurrenceWeek','seriesTouched'],source:['sourceGoogleKey','sourceGoogleWeek','taskId']}:{zone:['zone','recordTimeZone'],recurrence:['seriesId','occurrenceWeek','skipped','touched']};
   const used=new Set(Object.values(groups).flat()),entries=[],extract=(x,ks)=>Object.fromEntries(ks.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));
   for(const [g,ks] of Object.entries(groups))entries.push(...Object.entries(pick(extract(a,ks),extract(b,ks),extract(c,ks),label+' / '+labels[g])));
   for(const k of new Set([...Object.keys(c),...Object.keys(b),...Object.keys(a)])){
