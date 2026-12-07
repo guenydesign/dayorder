@@ -252,7 +252,7 @@ function install(note,callback){
   const groups=[
    ['menuNew','menuSelect','blockRecurringBtn','catBtn','recoveryBtn'],
    ['accountBtn','hiddenBtn','dayorderGoogleMenuGroup'],
-   ['hoursBtn','hoursSettingsBtn','zoneBtn','weekStartBtn'],
+   ['hoursSettingsBtn','zoneBtn','weekStartBtn'],
    ['sheetImportBtn','backupBtn','dayorderCheckUpdate']
   ];
   const known=new Set(groups.flat());
