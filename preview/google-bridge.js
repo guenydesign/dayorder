@@ -252,14 +252,14 @@ function install(note,callback){
   const groups=[
    ['menuNew','menuSelect','blockRecurringBtn','catBtn','recoveryBtn'],
    ['accountBtn','hiddenBtn','dayorderGoogleMenuGroup'],
-   ['hoursBtn','zoneBtn','weekStartBtn'],
+   ['hoursBtn','hoursSettingsBtn','zoneBtn','weekStartBtn'],
    ['sheetImportBtn','backupBtn','dayorderCheckUpdate']
   ];
   const known=new Set(groups.flat());
   const ordered=groups.flat().map(id=>document.getElementById(id)).filter(n=>n?.parentElement===menu);
   const unlisted=Array.from(menu.children).filter(n=>!known.has(n.id)&&!n.classList.contains('build-label'));
   for(const n of [...ordered,...unlisted])menu.append(n);
-  const menuIcons={"menuNew":"plus","menuSelect":"select","blockRecurringBtn":"repeat","catBtn":"palette","recoveryBtn":"history","accountBtn":"calendar","hiddenBtn":"eyeoff","hoursBtn":"clock","zoneBtn":"globe","weekStartBtn":"week","sheetImportBtn":"sheet","backupBtn":"archive","dayorderCheckUpdate":"refresh"};
+  const menuIcons={"menuNew":"plus","menuSelect":"select","blockRecurringBtn":"repeat","catBtn":"palette","recoveryBtn":"history","accountBtn":"calendar","hiddenBtn":"eyeoff","hoursBtn":"clock","hoursSettingsBtn":"clock","zoneBtn":"globe","weekStartBtn":"week","sheetImportBtn":"sheet","backupBtn":"archive","dayorderCheckUpdate":"refresh"};
   const headings=['事件管理','Google 管理','時間表設定','資料與系統'];
   groups.forEach((ids,index)=>{
    const first=ids.map(id=>document.getElementById(id)).find(n=>n?.parentElement===menu);
