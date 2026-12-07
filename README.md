@@ -12,3 +12,7 @@ Personal-use release. One-click Calendar (read-only) and Drive (drive.file) auth
 Guenydesign reserves all rights it lawfully holds in Dayorder’s original code, interface design, branding and icons. Except as permitted by applicable law, GitHub’s platform terms or separate permission, unauthorized copying, distribution of modified versions, republication, sale or impersonation is prohibited. User-created content remains with its owners; third-party materials and libraries retain their respective licenses.
 
 See [LICENSE](LICENSE) and [Terms of Service](https://guenydesign.github.io/dayorder/terms.html).
+
+## Contact & feedback
+
+For support, bug reports, feature requests, privacy or licensing inquiries: [guenydesign.support@gmail.com](mailto:guenydesign.support@gmail.com). Please do not send passwords, tokens or private planner data.
