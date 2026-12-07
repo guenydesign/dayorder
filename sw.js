@@ -1,4 +1,4 @@
-const CACHE='dayorder-pwa-preview-6.2.21-mobile-icon-v3';
+const CACHE='dayorder-pwa-preview-6.2.21-mobile-icon-v3-float-half';
 const STATIC=['./','./index.html','./privacy.html','./terms.html','./about.html','./guide.html','./demo.html','./preview/tutorial.js','./preview/tutorial-cloud.js','./preview/boot.js?v=6.2.21','./preview/assets.b64?v=6.2.21','./preview/google-bridge.js?v=6.2.21','./preview/cloud-sync.js?v=6.2.21','./manifest.webmanifest','./dayorder-mobile-v3-180.png','./dayorder-mobile-v3-192.png','./dayorder-mobile-v3-512.png','./apple-touch-icon.png','./dayorder-mobile-v2-180.png','./dayorder-mobile-v2-192.png','./dayorder-mobile-v2-512.png','./manifest-mac.webmanifest','./dayorder-mac-180.png','./dayorder-mac-192.png','./dayorder-mac-512.png','./dayorder-flat-180.png','./dayorder-flat-192.png','./dayorder-flat-512.png'];
 const root=new URL('./',self.registration.scope);
 const index=new URL('./index.html',root).href;
