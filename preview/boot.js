@@ -263,7 +263,7 @@ function editorTimeFields(obj,b,old){
  style.textContent+='\n.event-origin-zone{display:block;font-size:9px;line-height:1.1;white-space:normal;overflow-wrap:anywhere;opacity:.85}.compact-event .event-origin-zone{font-size:8px}.local-all-day .event-origin-zone{display:inline-block;margin-left:3px}\n';
  code+='\n'+(function installPlannerSearch(){
  function searchNormalize(s){return String(s??'').normalize('NFKC').toLocaleLowerCase().trim()}
- function searchMatches(row,query){const hay=searchNormalize([row.title,row.detail,row.date,row.when,row.category,row.extra].filter(Boolean).join(' '));return searchNormalize(query).split(/\s+/).filter(Boolean).every(word=>hay.includes(word))}
+ function searchMatches(row,query){const hay=searchNormalize([row.title,row.detail,row.date,row.when,row.extra].filter(Boolean).join(' '));return searchNormalize(query).split(/\s+/).filter(Boolean).every(word=>hay.includes(word))}
  function searchRows(){
   const rows=[],category=id=>state.categories.find(c=>c.id===id)?.name||'',valid=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
   for(const b of state.blocks||[]){
