@@ -390,7 +390,7 @@ function buildMerge(base,l,r,choices=[]){
  }
  function record(field,a,b,c,label){
   if(equalValue(b,c)||(known&&(equalValue(a,b)||equalValue(a,c)))||!known||!object(a)||!object(b)||!object(c)||!['blocks','tasks'].includes(field))return pick(a,b,c,label);
-  const groups=field==='blocks'?{time:['date','start','end','allDay','recordTimeZone','clockTimeZone'],links:['link','links'],recurrence:['blockSeriesId','occurrenceWeek','seriesTouched'],source:['sourceGoogleKey','sourceGoogleWeek','taskId']}:{zone:['zone','recordTimeZone'],recurrence:['seriesId','occurrenceWeek','skipped','touched']};
+  const groups=field==='blocks'?{time:['date','start','endDate','end','allDay','recordTimeZone','clockTimeZone'],links:['link','links'],recurrence:['blockSeriesId','occurrenceWeek','seriesTouched'],source:['sourceGoogleKey','sourceGoogleWeek','taskId']}:{zone:['zone','recordTimeZone'],recurrence:['seriesId','occurrenceWeek','skipped','touched']};
   const used=new Set(Object.values(groups).flat()),entries=[],extract=(x,ks)=>Object.fromEntries(ks.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));
   for(const [g,ks] of Object.entries(groups))entries.push(...Object.entries(pick(extract(a,ks),extract(b,ks),extract(c,ks),label+' / '+labels[g])));
   for(const k of new Set([...Object.keys(c),...Object.keys(b),...Object.keys(a)])){
@@ -425,7 +425,7 @@ function verifyMerged(s){
  const occurrences=new Set(),sources=new Set();
  for(const t of s.tasks)if(t.seriesId){const k=JSON.stringify(['task',t.seriesId,t.occurrenceWeek]);if(!series.has(t.seriesId)||!date(t.occurrenceWeek)||occurrences.has(k))fail('重複待辦關聯異常');occurrences.add(k)}
  for(const b of s.blocks){
-  if(!date(b.date)||!Number.isInteger(b.start)||!Number.isInteger(b.end)||b.start<0||b.end>1440||b.start>=b.end)fail('事件時間不完整');
+  if(!date(b.date)||!Number.isInteger(b.start)||!Number.isInteger(b.end)||b.start<0||b.start>=1440||b.end<0||b.end>1440||(b.endDate!=null&&(!date(b.endDate)||b.endDate<b.date))||((!b.endDate||b.endDate===b.date)&&b.start>=b.end))fail('事件時間不完整');
   if(b.taskId&&!tasks.has(b.taskId))fail('事件連結的待辦已不存在');
   if(b.blockSeriesId){const k=JSON.stringify(['block',b.blockSeriesId,b.occurrenceWeek]);if(!rules.has(b.blockSeriesId)||!date(b.occurrenceWeek)||occurrences.has(k))fail('固定安排關聯異常');occurrences.add(k)}
   if(b.sourceGoogleKey){const k=JSON.stringify([b.sourceGoogleKey,b.sourceGoogleWeek||b.date]);if(sources.has(k))fail('同一 Google 事件被重複記錄');sources.add(k)}
