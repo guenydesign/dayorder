@@ -33,7 +33,7 @@ function installFloatingHistory(){
   const bar=original.getBoundingClientRect(),hr=header.getBoundingClientRect();
   const blocked=adoptGate||recoveryGate||!!document.querySelector('dialog[open]')||document.documentElement.classList.contains('dayorder-editor-scroll-lock');
   group.hidden=blocked||!original.getClientRects().length||bar.bottom>viewTop||header.hidden||!hr.width||hr.bottom<=viewTop;
-  if(!group.hidden){group.style.top=Math.max(viewTop,hr.bottom+4)+'px';group.style.right=Math.max(6,innerWidth-Math.min(hr.right,viewRight)+6)+'px'}
+  if(!group.hidden){group.style.top=Math.max(viewTop,hr.bottom+4)+'px';group.style.right=(matchMedia('(min-width:781px) and (pointer:fine)').matches?Math.max(3,innerWidth-viewRight,innerWidth-Math.min(hr.right,viewRight)-6):Math.max(6,innerWidth-Math.min(hr.right,viewRight)+6))+'px'}
  };
  const schedule=()=>{if(!frame)frame=requestAnimationFrame(update)};
  for(const type of ['scroll','resize','orientationchange'])window.addEventListener(type,schedule,{passive:true});
@@ -392,13 +392,13 @@ function editorTimeFields(obj,b,old){
  style.textContent+='\n.event-origin-zone{display:block;font-size:9px;line-height:1.1;white-space:normal;overflow-wrap:anywhere;opacity:.85}.compact-event .event-origin-zone{font-size:8px}.local-all-day .event-origin-zone{display:inline-block;margin-left:3px}\n';
  code+='\n'+(function installPlannerSearch(){
  function searchNormalize(s){return String(s??'').normalize('NFKC').toLocaleLowerCase().trim()}
- function searchMatches(row,query){const hay=searchNormalize([row.title,row.detail,row.date,row.when,row.extra].filter(Boolean).join(' '));return searchNormalize(query).split(/\s+/).filter(Boolean).every(word=>hay.includes(word))}
+ function searchMatches(row,query){const hay=searchNormalize([row.title,row.detail,row.date,row.when].filter(Boolean).join(' '));return searchNormalize(query).split(/\s+/).filter(Boolean).every(word=>hay.includes(word))}
  function searchRows(){
   const rows=[],category=id=>state.categories.find(c=>c.id===id)?.name||'',valid=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
   for(const b of state.blocks||[]){
    if(!valid(b.date))continue;
    const v=localEventView(b),date=v.date,when=b.allDay?'全天':fmtMin(v.start)+'–'+(v._zoneCross?v._zoneEndDate+' '+fmtMin(v._zoneEndMin):fmtMin(v.end));
-   rows.push({kind:'event',id:b.id,date,when,title:b.title||'未命名事件',detail:b.notes||'',category:category(b.category),extra:[b.link,...(b.links||[]).map(l=>[l.name,l.url].join(' ')),...(!sameZone(recordZone(b),displayZone)?[originTimeLabel(b,true)]:[])].filter(Boolean).join(' ')})
+   rows.push({kind:'event',id:b.id,date,when,title:b.title||'未命名事件',detail:b.notes||'',category:category(b.category)})
   }
   for(const t of state.tasks||[]){
    if(t.skipped)continue;const date=String(t.zone||'').slice(2);if(!valid(date))continue;
@@ -411,7 +411,7 @@ function editorTimeFields(obj,b,old){
    if(!date)continue;
    const s=e.allDay?null:zonedParts(e.start),end=e.allDay?null:zonedParts(e.end);
    const when=e.allDay?'全天':(s.date===date?'':s.date+' ')+fmtMin(s.min)+'–'+(end.date===s.date?'':end.date+' ')+fmtMin(end.min);
-   rows.push({kind:'google',id:e.id,date,when,title:e.title||'Google 行程',detail:e.location||'',category:e.calendar||'',extra:e.url||''})
+   rows.push({kind:'google',id:e.id,date,when,title:e.title||'Google 行程',detail:e.location||'',category:e.calendar||''})
   }
   return rows;
  }
