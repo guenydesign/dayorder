@@ -292,7 +292,7 @@ function editBlock(b,seed={},sourceGoogle=null){`);
  rep("b.start>=0&&b.end<=1440&&b.end>b.start","eventRangeValid(b.date,b.start,b.endDate||b.date,b.end)",2);
  rep("for(const control of root.querySelectorAll('input[type=text],input[type=url],input[type=date],textarea,select,.clipboard-paste-area')){","for(const control of root.querySelectorAll('input[type=text],input[type=url],input[type=date],textarea,select,.clipboard-paste-area')){if(control.closest('.do-editor-clock'))continue;");
  rep("return {...b,date:s.date,start:s.min,end:t.end===dayEnd","return {...b,date:s.date,endDate:cross?e.date:null,start:s.min,end:t.end===dayEnd");
- rep("field('安排名稱（選填）',title),dateRow,timeRow","field('顏色分類',category),field('安排名稱（選填）',title),dateRow,timeRow");
+ rep("field('安排名稱（選填）',title),dateRow,timeRow","field('安排名稱（選填）',title),field('顏色分類',category),dateRow,timeRow");
  // If a UTC conversion produces an ambiguous same-day clock interval, preserve previous safe metadata-only saving via original clipped values.
  rep("if(!allDay.checked&&(!start.value||!end.value||!eventRangeValid(date.value,+start.value,endDate.value,+end.value)))","if(!allDay.checked&&(!start.value||!end.value||(!eventRangeValid(date.value,+start.value,endDate.value,+end.value)&&!(old._zoneAmbiguous&&date.value===old.date&&+start.value===old.start&&endDate.value===old._zoneEndDate&&+end.value===old._zoneEndMin))))");
  return source
