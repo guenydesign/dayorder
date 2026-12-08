@@ -33,7 +33,7 @@ function installFloatingHistory(){
   const bar=original.getBoundingClientRect(),hr=header.getBoundingClientRect();
   const blocked=adoptGate||recoveryGate||!!document.querySelector('dialog[open]')||document.documentElement.classList.contains('dayorder-editor-scroll-lock');
   group.hidden=blocked||!original.getClientRects().length||bar.bottom>viewTop||header.hidden||!hr.width||hr.bottom<=viewTop;
-  if(!group.hidden){group.style.top=Math.max(viewTop,hr.bottom+4)+'px';group.style.right=(matchMedia('(min-width:781px) and (pointer:fine)').matches?Math.max(3,innerWidth-viewRight,innerWidth-Math.min(hr.right,viewRight)-6):Math.max(6,innerWidth-Math.min(hr.right,viewRight)+6))+'px'}
+  if(!group.hidden){group.style.top=Math.max(viewTop,hr.bottom+4)+'px';group.style.right=(matchMedia('(min-width:781px) and (pointer:fine)').matches?Math.max(0,innerWidth-Math.min(hr.right,viewRight)):Math.max(6,innerWidth-Math.min(hr.right,viewRight)+6))+'px'}
  };
  const schedule=()=>{if(!frame)frame=requestAnimationFrame(update)};
  for(const type of ['scroll','resize','orientationchange'])window.addEventListener(type,schedule,{passive:true});
