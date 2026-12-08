@@ -496,7 +496,16 @@ function editorTimeFields(obj,b,old){
   top.after(panel);
  }
  if(!DEMO)installWelcome(firstVisit);
-const gate=document.createElement('div');gate.id='dayorderSyncGate';gate.hidden=true;gate.setAttribute('role','status');gate.textContent='正在確認最新同步版本…';document.body.append(gate);updateEditGate();installFloatingView();installFloatingHistory();if(DEMO)window.DayorderTutorial?.install();
+const gate=document.createElement('div');gate.id='dayorderSyncGate';gate.hidden=true;gate.setAttribute('role','status');gate.textContent='正在確認最新同步版本…';document.body.append(gate);updateEditGate();installFloatingView();installFloatingHistory();(function installMediaBackdropClose(dialog){
+ if(!dialog)return;
+ let press=null;
+ const outside=e=>{if(!dialog.open||document.fullscreenElement===dialog||e.target!==dialog)return false;const r=dialog.getBoundingClientRect();return e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom};
+ dialog.addEventListener('pointerdown',e=>{press=e.isPrimary&&e.button===0&&outside(e)?{id:e.pointerId,x:e.clientX,y:e.clientY,up:false}:null});
+ dialog.addEventListener('pointerup',e=>{if(!press||e.pointerId!==press.id||!outside(e)||Math.hypot(e.clientX-press.x,e.clientY-press.y)>10){press=null;return}press.up=true});
+ dialog.addEventListener('pointercancel',()=>{press=null});
+ dialog.addEventListener('close',()=>{press=null});
+ dialog.addEventListener('click',e=>{const dismiss=press?.up&&outside(e);press=null;if(dismiss){e.preventDefault();e.stopPropagation();dialog.close()}});
+})(document.getElementById('mediaViewer'));if(DEMO)window.DayorderTutorial?.install();
  if(!DEMO&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(console.warn);
  }catch(e){console.error(e);const msg=document.getElementById('loading')||document.createElement('p');msg.textContent='載入失敗：'+e.message;if(!msg.isConnected)document.body.prepend(msg)}})();
 
