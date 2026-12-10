@@ -29,17 +29,17 @@ function updateFloatingSync(){
  if(ui.floatSync.hidden!==hide)ui.floatSync.hidden=hide;
 }
 
-const syncError=/暫停|失敗|過期|衝突|未採用|未合併|未取得|未完成授權|無法開啟 Google 授權|無法載入 Google 登入|無法初始化|HTTP 401|HTTP 403/;
+const syncError=/暫停|失敗|逾時|過期|衝突|未採用|未合併|未取得|未完成授權|無法開啟 Google 授權|無法載入 Google 登入|無法初始化|HTTP 401|HTTP 403/;
 const authError=/授權|登入|HTTP 401|HTTP 403|連線失敗/;
-function syncPresentation({drive,cal,localReason,localError,eventError,driveActive,calendarActive,driveSession,calendarSession,busy,needsMerge,revisionConfirmed,revisionPending,revisionChecking}){
+function syncPresentation({drive,cal,localReason,localError,eventError,driveActive,calendarActive,driveSession,calendarSession,busy,needsMerge,revisionConfirmed,revisionPending,revisionChecking,operationAge=0}){
  const driveExpired=driveSession&&!driveActive,calendarExpired=calendarSession&&!calendarActive;
  const driveIssue=driveExpired||syncError.test(drive),calendarIssue=calendarExpired||syncError.test(cal)||eventError;
- const issue=needsMerge||driveIssue||calendarIssue||localError||syncError.test(localReason);
+ const slow=operationAge>45000;const issue=needsMerge||driveIssue||calendarIssue||localError||syncError.test(localReason)||slow;
  const good=/^(雲端同步已開啟|已上傳至 Drive|已下載其他裝置更新|第一份雲端資料已建立|已採用雲端版本|已啟用增量同步)/.test(drive)&&driveActive;
  const state=issue?'issue':good&&revisionConfirmed&&!revisionChecking&&!busy?'synced':driveActive||busy?'working':'offline';
- const label=needsMerge&&driveActive?'需要合併資料':driveExpired||calendarExpired?'Google 授權已過期':issue?'同步需要確認':state==='synced'?'已同步':state==='working'?(revisionPending?'尚未上傳 · 同步中…':'確認最新版本中…'):revisionPending?'尚未上傳':'尚未連線';
+ const label=needsMerge&&driveActive?'需要合併資料':driveExpired||calendarExpired?'Google 授權已過期':slow?'同步耗時較長':issue?'同步需要確認':state==='synced'?'已同步':state==='working'?(revisionPending?'尚未上傳 · 同步中…':'確認最新版本中…'):revisionPending?'尚未上傳':'尚未連線';
  const recent=drive.match(/最近傳輸\s+(\d{1,2}:\d{2}(?::\d{2})?)/)?.[1],checked=drive.match(/檢查\s+(\d{1,2}:\d{2}(?::\d{2})?)/)?.[1];
- const hint=state==='synced'?(recent?'最近同步：'+recent:checked?'最近確認：'+checked:'本機與雲端資料一致'):state==='offline'?(revisionPending?'本機變更仍保留，重新連線後補傳':'本機資料仍會正常儲存'):state==='working'?(revisionPending?'等待最後一次編輯上傳確認':'正在確認最新雲端版本'):needsMerge&&driveActive?'本機與雲端的修改需要確認':localError?'本機儲存需要確認，請查看詳細資訊':driveExpired||calendarExpired?'請重新連接 Google，資料仍保留':driveIssue?'Google Drive 需要確認':calendarIssue?'Google 行事曆需要確認':'請查看詳細資訊';
+ const hint=slow&&!needsMerge?'雲端作業尚未完成；請保留本機備份，不會同時啟動第二次上傳':state==='synced'?(recent?'最近同步：'+recent:checked?'最近確認：'+checked:'本機與雲端資料一致'):state==='offline'?(revisionPending?'本機變更仍保留，重新連線後補傳':'本機資料仍會正常儲存'):state==='working'?(drive|| (revisionPending?'等待最後一次編輯上傳確認':'正在確認最新雲端版本')):needsMerge&&driveActive?'本機與雲端的修改需要確認':localError?'本機儲存需要確認，請查看詳細資訊':driveExpired||calendarExpired?'請重新連接 Google，資料仍保留':driveIssue?drive:calendarIssue?'Google 行事曆需要確認':'請查看詳細資訊';
  const driveRepair=!busy&&calendarActive&&(!driveActive||driveIssue&&authError.test(drive));
  const calendarRepair=!busy&&driveActive&&(!calendarActive||calendarIssue&&authError.test(cal));
  return {state,label,hint,needsMerge,driveRepair,calendarRepair,
@@ -52,7 +52,7 @@ function compact(){
  if(!ui)return;
  const drive=ui.driveStatus.textContent,cal=ui.calendarStatus.textContent,localReason=window.dayorderSyncReason?.()||'';
  const rev=window.DayorderCloud?.syncState?.()||{};
- const p=syncPresentation({drive,cal,localReason,revisionConfirmed:rev.confirmed,revisionPending:rev.pending,revisionChecking:rev.checking,localError:document.getElementById('cloudStatus')?.classList.contains('error'),eventError:document.getElementById('status')?.classList.contains('error'),driveActive:active('drive'),calendarActive:active('calendar'),driveSession:!!sessions.drive,calendarSession:!!sessions.calendar,busy,needsMerge:!!window.DayorderCloud?.needsMerge()});
+ const p=syncPresentation({drive,cal,localReason,revisionConfirmed:rev.confirmed,revisionPending:rev.pending,revisionChecking:rev.checking,operationAge:rev.operationAge,localError:document.getElementById('cloudStatus')?.classList.contains('error'),eventError:document.getElementById('status')?.classList.contains('error'),driveActive:active('drive'),calendarActive:active('calendar'),driveSession:!!sessions.drive,calendarSession:!!sessions.calendar,busy,needsMerge:!!window.DayorderCloud?.needsMerge()});
  const {state,label,hint,needsMerge}=p,available=DEMO||!!window.google?.accounts?.oauth2;
  ui.syncSummary.textContent=label;ui.syncSummary.dataset.state=state;ui.syncSummary.title=drive+' · '+cal;
  ui.syncHint.textContent=hint;
@@ -95,11 +95,14 @@ async function req(k,path,params={},body,expected=sessions[k]){
  const u=new URL(path,bases[k]);if(!u.href.startsWith(bases[k]))throw Error('Invalid Google API path');
  for(const [key,val] of Object.entries(params))if(val!==undefined&&val!==null)u.searchParams.set(key,String(val));
  const headers={Authorization:'Bearer '+expected.token};if(body!==undefined)headers['Content-Type']='application/json';
- const r=await fetch(u,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+ const controller=body===undefined?new AbortController():null,timer=controller?setTimeout(()=>controller.abort(),30000):null;
+ try{
+ const r=await fetch(u,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),...(controller?{signal:controller.signal}:{}),cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
  if(sessions[k]!==expected)throw Error('Google 連線已變更');
  if(r.status===401){delete sessions[k];show(k,'授權已過期，請重新連線');if(k==='calendar')clearCalendar();throw Error('Google 授權已過期')}
  if(!r.ok)throw Error('Google API HTTP '+r.status+(r.status===403?'：請確認 API 已啟用，並允許所需權限。':''));
- return r.json();
+ return await r.json();
+ }catch(e){if(controller?.signal.aborted)throw Error('Google API 讀取逾時，請稍後重試');throw e}finally{if(timer!==null)clearTimeout(timer)}
 }
 async function all(k,path,params,field,session=sessions[k]){const out=[];let pageToken;do{const data=await req(k,path,{...params,pageToken},undefined,session);out.push(...(data[field]||[]));pageToken=data.nextPageToken}while(pageToken);return out}
 async function calendarList(){

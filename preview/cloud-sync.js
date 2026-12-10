@@ -1,10 +1,10 @@
 (()=>{
 'use strict';
 const ROLE='dayorder-v6-snapshot',ROOT='ROOT',MAX=80*1024*1024,KEEP=30;
-let io=null,conn=null,working=false,mergeRequested=false,mergeAttention=false,incrementalActive=false,stopped=false,lastChange='',lastCheck='',pending=false,initialPending=false,retention='',confirmedRevision=null,ackRevision=null,gateTimer=null,gateEpoch=0;
+let io=null,conn=null,working=false,mergeRequested=false,mergeAttention=false,incrementalActive=false,stopped=false,lastChange='',lastCheck='',pending=false,initialPending=false,retention='',confirmedRevision=null,ackRevision=null,gateTimer=null,gateEpoch=0,cycleStartedAt=0,retryAfter=0,missingBase=null;
 function clearGate(){clearTimeout(gateTimer);gateTimer=null;io?.gate?.(false)}
 function startGate(){if(!io?.safe()||!conn?.active()||stopped||mergeRequested)return;const epoch=++gateEpoch;io.gate?.(true);clearTimeout(gateTimer);gateTimer=setTimeout(()=>{if(epoch===gateEpoch)clearGate()},8000)}
-function syncState(){const revision=io?.visibleRevision?.(),local=io?.localState?.()||{};return {confirmed:!!conn?.active()&&!stopped&&!mergeRequested&&confirmedRevision!==null&&revision===confirmedRevision&&!local.dirty&&!local.saving&&!local.conflict,pending:!!local.dirty||!!local.saving||!!local.conflict||(Number.isInteger(revision)&&revision>0&&(ackRevision===null||revision!==ackRevision)),checking:gateTimer!==null}}
+function syncState(){const revision=io?.visibleRevision?.(),local=io?.localState?.()||{};return {confirmed:!!conn?.active()&&!stopped&&!mergeRequested&&confirmedRevision!==null&&revision===confirmedRevision&&!local.dirty&&!local.saving&&!local.conflict,pending:!!local.dirty||!!local.saving||!!local.conflict||(Number.isInteger(revision)&&revision>0&&(ackRevision===null||revision!==ackRevision)),checking:gateTimer!==null,operationAge:cycleStartedAt?Date.now()-cycleStartedAt:0}}
 function markEdited(){confirmedRevision=null;window.DayorderGoogle?.refreshBadge?.()}
 function resume(){confirmedRevision=null;startGate();window.DayorderGoogle?.refreshBadge?.();Promise.resolve(io?.flush?.()).catch(()=>{}).finally(()=>cycle())}
 const status=s=>{conn?.status(s);};
@@ -32,9 +32,17 @@ async function validate(data,parent){
 function check(c){if(conn!==c||!c.active())throw Error('雲端授權已過期或中斷，請重新連線')}
 async function fetchDrive(c,url,options={}){
  check(c);const u=new URL(url);if(u.protocol!=='https:'||!['www.googleapis.com','content.googleapis.com','drive.google.com'].includes(u.hostname))throw Error('不安全的 Google API 網址');
- const r=await fetch(u,{...options,headers:{...options.headers,Authorization:'Bearer '+c.token},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});check(c);
- if(!r.ok)throw Error('Drive HTTP '+r.status+(r.status===401?'：請重新授權':r.status===403?'：請確認權限及儲存空間':''));
- return r
+ const reading=!options.method||options.method==='GET';
+ const controller=reading?new AbortController():null;
+ const timer=controller?setTimeout(()=>controller.abort(),u.searchParams.get('alt')==='media'?90000:30000):null;
+ try{
+  const r=await fetch(u,{...options,...(controller?{signal:controller.signal}:{}),headers:{...options.headers,Authorization:'Bearer '+c.token},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});check(c);
+  if(!r.ok)throw Error('Drive HTTP '+r.status+(r.status===401?'：請重新授權':r.status===403?'：請確認權限及儲存空間':''));
+  // Include response body in read deadline. Never abort/reissue an ambiguous mutation.
+  if(reading){const data=await r.json();check(c);return {headers:r.headers,json:async()=>data}}
+  return r
+ }catch(e){if(controller?.signal.aborted)throw Error('Google Drive 讀取逾時；本機資料保留，稍後可重試');throw e}
+ finally{if(timer!==null)clearTimeout(timer)}
 }
 async function list(c){
  const rows=[];let page;do{const u=new URL('https://www.googleapis.com/drive/v3/files');const q="'"+c.folderId+"' in parents and trashed = false and appProperties has { key='dayorderRole' and value='"+ROLE+"' }";for(const [k,v] of Object.entries({q,fields:'nextPageToken,files(id,name,createdTime,appProperties,size,shared,parents,ownedByMe,mimeType)',pageSize:'1000',spaces:'drive'}))u.searchParams.set(k,v);if(page)u.searchParams.set('pageToken',page);
@@ -317,13 +325,14 @@ async function mergeIndependent(c,cloud,m,l){
 }
 
 async function cycle(initial=false){
- const c=conn;if(!c||stopped||mergeRequested){clearGate();return}if(initial)initialPending=true;if(working){pending=true;return}if(!c.active()){clearGate();status('Google 授權已過期，請重新連線；本機資料仍保留');return}
+ const c=conn;if(!c||stopped||mergeRequested){clearGate();return}if(initial){initialPending=true;retryAfter=0}if(Date.now()<retryAfter){clearGate();return}if(working){pending=true;return}if(!c.active()){clearGate();status('Google 授權已過期，請重新連線；本機資料仍保留');return}
  if(!io.safe()){clearGate();status('暫候同步：'+io.reason()+'，完成後自動重試');return}
- working=true;
+ working=true;cycleStartedAt=Date.now();
  try{
   const m=await meta(),l=await local();ackRevision=m?.localRevision??null;if(io.visibleRevision()!==l.revision){await io.refresh();if(io.visibleRevision()!==l.revision){status('本機已收到資料，等待畫面更新');return}}if(m&&!matching(m,c))throw Error('此裝置已綁定另一個日序雲端資料夾；請使用原帳號');
+  if(confirmedRevision===null)status('正在讀取 Google Drive 版本清單…');
   const cloud=await list(c),head=cloud.head;
-  check(c);if(!io.safe())return;
+  check(c);if(!io.safe()){status('暫候同步：'+io.reason()+'，完成後自動重試');return}
   if(!m){
    if(!initialPending){status('尚未建立同步基準，請按立即同步並確認使用哪份資料');return;}
    initialPending=false;
@@ -337,23 +346,28 @@ async function cycle(initial=false){
    status('正在建立第一份雲端資料…');const id=await upload(c,ROOT,l);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('第一份雲端資料已建立',l.revision);return
   }
   initialPending=false;
-  if(!head){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
-  if(!cloud.rows.some(r=>r.id===m.head)&&!(await retiredBase(c,m,cloud))){status('暫候 Drive 顯示已上傳的版本；未覆寫資料，稍後自動重試');return}
+  if(!head){status('同步暫候：Drive 尚未顯示既有備份；本機資料保留，請確認原帳號及資料夾');retryAfter=Date.now()+15000;return}
+  if(!cloud.rows.some(r=>r.id===m.head)&&!(await retiredBase(c,m,cloud))){
+   const key=JSON.stringify([c.folderId,m.head,head.id]);if(missingBase?.key!==key)missingBase={key,since:Date.now()};
+   if(Date.now()-missingBase.since>=20000){mergeAttention=true;stopped=true;status('同步暫停：雲端清單持續找不到此裝置的舊同步基準；請先匯出本機備份，再確認合併本機與雲端');return}
+   status('暫候同步：Drive 尚未顯示此裝置的舊版本，未覆寫資料');return
+  }
+  missingBase=null;
   const changed=l.revision!==m.localRevision,remoteChanged=head.id!==m.head;
   if(changed&&remoteChanged){status('正在比較本機與雲端變更…');const result=await mergeIndependent(c,cloud,m,l);if(result.merged)return;if(result.retry){status('資料剛有更新，稍後自動重試');return}mergeAttention=true;throw Error('本機與另一裝置都有新變更：'+result.manual+'。請使用「合併本機與雲端」；原資料仍保留')}
-  if(remoteChanged){await pull(c,head,l,false);return}
+  if(remoteChanged){status('正在下載並驗證其他裝置的更新…');await pull(c,head,l,false);return}
   if(changed){
    status('正在上傳新版本…');const id=await upload(c,head.id,l,head);check(c);await io.write('cloud-sync-meta',marker(c,id,l.revision));lastChange=stamp();healthy('已上傳至 Drive',l.revision);return
   }
   await prune(c,cloud,l,m);check(c);healthy('雲端同步已開啟',l.revision)
- }catch(e){if(conn===c){const msg=e.message||String(e);if(/找不到此裝置的舊同步基準/.test(msg))mergeAttention=true;if(/分歧|都有新變更|找不到此裝置|另一個日序|版本鏈|清單異常|格式不符|附件缺失/.test(msg))stopped=true;status('同步暫停：'+msg)}}finally{working=false;clearGate();window.DayorderGoogle?.refreshBadge?.();if(pending){pending=false;setTimeout(()=>cycle(),500)}}
+ }catch(e){if(conn===c){const msg=e.message||String(e);if(/逾時|Failed to fetch|NetworkError|Load failed/i.test(msg))retryAfter=Date.now()+15000;if(/找不到此裝置的舊同步基準/.test(msg))mergeAttention=true;if(/分歧|都有新變更|找不到此裝置|另一個日序|版本鏈|清單異常|格式不符|附件缺失/.test(msg))stopped=true;status('同步暫停：'+msg)}}finally{working=false;cycleStartedAt=0;clearGate();window.DayorderGoogle?.refreshBadge?.();if(pending){pending=false;setTimeout(()=>cycle(),500)}}
 }
 function install(adapter){io=adapter;meta().then(m=>{if(!conn){ackRevision=m?.localRevision??null;window.DayorderGoogle?.refreshBadge?.()}}).catch(()=>{});window.addEventListener('online',resume);window.addEventListener('focus',()=>{if(!document.hidden)resume()});document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume()});setInterval(()=>{if(!document.hidden&&!working&&!mergeRequested)cycle()},3000)}
 async function connect(c){if(working){c.status('目前正在同步，請稍後重試');return}conn=c;stopped=false;mergeAttention=false;incrementalActive=false;initialPending=true;lastChange='';lastCheck='';retention='';confirmedRevision=null;startGate();await cycle(true)}
-function disconnect(){clearGate();confirmedRevision=null;conn=null;stopped=false;mergeAttention=false;incrementalActive=false;initialPending=false;pending=false;snapshots.clear();listed.clear();verifiedMedia.clear()}
+function disconnect(){clearGate();confirmedRevision=null;retryAfter=0;missingBase=null;conn=null;stopped=false;mergeAttention=false;incrementalActive=false;initialPending=false;pending=false;snapshots.clear();listed.clear();verifiedMedia.clear()}
 function connected(){return !!conn&&conn.active()}
 function kick(){if(conn&&!stopped)queueMicrotask(()=>cycle())}
-function syncNow(){if(!conn||!conn.active())return false;confirmedRevision=null;if(stopped){if(mergeAttention)useCloud();else status('同步已暫停以保護資料；請先匯出備份並確認衝突原因');return true}if(working){status('正在同步，完成後將再次檢查');pending=true;return true}status('正在檢查雲端資料…');cycle(true);return true}
+function syncNow(){if(!conn||!conn.active())return false;retryAfter=0;confirmedRevision=null;if(stopped){if(mergeAttention)useCloud();else status('同步已暫停以保護資料；請先匯出備份並確認衝突原因');return true}if(working){status(cycleStartedAt&&Date.now()-cycleStartedAt>45000?'同步作業耗時較長；請先保留本機備份，未開始第二次作業':'正在同步，完成後將再次檢查');pending=true;return true}status('正在檢查雲端資料…');cycle(true);return true}
 
 // Explicit three-way merge; never infer deletions without a common ancestor.
 const collections={blocks:'id',tasks:'id',categories:'id',series:'id',blockSeries:'id',hiddenGoogle:'key',googleSeriesColors:'seriesTime',blockSkips:'value',recovery:'id'};
