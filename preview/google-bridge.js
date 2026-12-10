@@ -39,7 +39,7 @@ function syncPresentation({drive,cal,localReason,localError,eventError,driveActi
  const state=issue?'issue':good&&revisionConfirmed&&!revisionChecking&&!busy?'synced':driveActive||busy?'working':'offline';
  const label=needsMerge&&driveActive?'需要合併資料':driveExpired||calendarExpired?'Google 授權已過期':slow?'同步耗時較長':issue?'同步需要確認':state==='synced'?'已同步':state==='working'?(revisionPending?'尚未上傳 · 同步中…':'確認最新版本中…'):revisionPending?'尚未上傳':'尚未連線';
  const recent=drive.match(/最近傳輸\s+(\d{1,2}:\d{2}(?::\d{2})?)/)?.[1],checked=drive.match(/檢查\s+(\d{1,2}:\d{2}(?::\d{2})?)/)?.[1];
- const hint=slow&&!needsMerge?'雲端作業尚未完成；請保留本機備份，不會同時啟動第二次上傳':state==='synced'?(recent?'最近同步：'+recent:checked?'最近確認：'+checked:'本機與雲端資料一致'):state==='offline'?(revisionPending?'本機變更仍保留，重新連線後補傳':'本機資料仍會正常儲存'):state==='working'?(drive|| (revisionPending?'等待最後一次編輯上傳確認':'正在確認最新雲端版本')):needsMerge&&driveActive?'本機與雲端的修改需要確認':localError?'本機儲存需要確認，請查看詳細資訊':driveExpired||calendarExpired?'請重新連接 Google，資料仍保留':driveIssue?drive:calendarIssue?'Google 行事曆需要確認':'請查看詳細資訊';
+ const hint=slow&&!needsMerge?(drive||'雲端作業尚未完成')+'；請保留本機備份':state==='synced'?(recent?'最近同步：'+recent:checked?'最近確認：'+checked:'本機與雲端資料一致'):state==='offline'?(revisionPending?'本機變更仍保留，重新連線後補傳':'本機資料仍會正常儲存'):state==='working'?(drive|| (revisionPending?'等待最後一次編輯上傳確認':'正在確認最新雲端版本')):needsMerge&&driveActive?'本機與雲端的修改需要確認':localError?'本機儲存需要確認，請查看詳細資訊':driveExpired||calendarExpired?'請重新連接 Google，資料仍保留':driveIssue?drive:calendarIssue?'Google 行事曆需要確認':'請查看詳細資訊';
  const driveRepair=!busy&&calendarActive&&(!driveActive||driveIssue&&authError.test(drive));
  const calendarRepair=!busy&&driveActive&&(!calendarActive||calendarIssue&&authError.test(cal));
  return {state,label,hint,needsMerge,driveRepair,calendarRepair,

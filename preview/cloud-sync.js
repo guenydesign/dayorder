@@ -245,7 +245,8 @@ async function download(c,file,seen=new Set(),force=false){
  if(isV2(file))depthOf(file);
  const hit=force?null:await cached(c,file);if(hit)return hit;
  const u=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(file.id));u.searchParams.set('alt','media');
- const data=await decodeSnapshot(c,file,await (await fetchDrive(c,u)).json(),new Set([...seen,file.id]),force);
+ let raw;try{raw=await (await fetchDrive(c,u)).json()}catch(e){throw Error((isV2(file)?'增量版本':'完整快照')+'（'+(Number(file.size||0)/1048576).toFixed(1)+' MiB）讀取失敗：'+(e.message||String(e)))}
+ const data=await decodeSnapshot(c,file,raw,new Set([...seen,file.id]),force);
  remember(c,file.id,data);return cloneSnapshot(data)
 }
 async function upload(c,parent,local,head=null,enable=false){
@@ -300,28 +301,38 @@ function additionPlan(base,local,remote){
 }
 async function mergeIndependent(c,cloud,m,l){
  // Auto-merge only when a common ancestor is available, or snapshots are identical.
+ let stage='讀取手機及其他裝置的最新雲端版本';
+ const step=label=>{stage=label;status('合併：'+label+'…')};
+ try{
+ step(stage);
  const remote=await download(c,cloud.head);
+ step('確認共同的舊同步基準');
  const base=equalValue(l.state,remote.state)?remote:await mergeBase(c,cloud,m);
  if(!base)return {manual:'找不到共同同步版本'};
+ step('比對雙方新增、修改及刪除');
  const plan=buildMerge(base.state,l.state,remote.state);
  if(plan.conflicts.length)return {manual:'有 '+plan.conflicts.length+' 個欄位需要選擇'};
  try{verifyMerged(plan.state)}catch(e){return {manual:e.message}}
  if(!io.safe())return {retry:true};
+ step('驗證本機及雲端附件');
  const localData=await content(l,ROOT),allMedia={...remote.media,...localData.media},media={};
  for(const key of refs(plan.state)){if(typeof allMedia[key]!=='string')throw Error('合併結果附件缺失');media[key]=allMedia[key]}
  const next={...remote,state:plan.state,media};
  await validate(next,cloud.head.appProperties.parent);
  if(new Blob([JSON.stringify(next)]).size>MAX)return {manual:'合併資料超過 80 MiB 上限'};
+ step('再次確認雲端版本未變動');
  const verified=await list(c);check(c);
  const fresh=await local(),mark=await meta();
  if(verified.head?.id!==cloud.head.id||!io.safe()||fresh.revision!==l.revision||io.visibleRevision()!==l.revision||!equalValue(mark,m))return {retry:true};
  const changed=!equalValue(next.state,remote.state);
+ step('安全合併並保留原本的本機備份');
  const ok=await io.adopt(l.revision,next,marker(c,cloud.head.id,changed?l.revision:l.revision+1),true);
  if(!ok)return {retry:true};
  await saveBase(c,cloud.head.id,remote);await io.refresh();lastChange=stamp();
  if(changed){status('已自動合併本機與雲端 · 正在同步新版本');pending=true}
  else healthy('雲端同步已開啟',l.revision+1);
  return {merged:true}
+ }catch(e){throw Error('合併／'+stage+'：'+(e.message||String(e)))}
 }
 
 async function cycle(initial=false){
@@ -466,8 +477,20 @@ function reviewMerge(plan,known){
  })
 }
 async function mergeBase(c,cloud,m){
- if(!m?.head)return null;
- const f=cloud.chain.find(x=>x.id===m.head);if(f){if(!ownedSnapshot(c,f))throw Error('無法確認共同備份所有權');return download(c,f)}
+ if(!m?.head||!matching(m,c))return null;
+ const f=cloud.chain.find(x=>x.id===m.head);
+ if(f&&!ownedSnapshot(c,f))throw Error('無法確認共同備份所有權');
+ // Three-way merging needs only the ancestor's state, not its historical attachment payload.
+ // This record was saved only after a verified download or successful upload; bind it to
+ // the current account, folder and precise sync marker, and verify its stored state hash.
+ try{
+  const saved=await io.read('cloud-sync-base-v2');
+  if(saved?.id===m.head&&saved.account===c.account&&saved.folderId===c.folderId&&
+    (!f||saved.parent===f.appProperties.parent)&&validState(saved.state)&&await stateHash(saved.state)===saved.hash){
+   check(c);return {state:structuredClone(saved.state)};
+  }
+ }catch(e){check(c)}
+ if(f)return download(c,f);
  if(!cloud.cutoff)return null;
  const u=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(m.head));u.searchParams.set('fields','id,trashed,appProperties,parents,shared,ownedByMe,mimeType,size');
  let old;try{old=await (await fetchDrive(c,u)).json()}catch(e){if(/HTTP 404/.test(e.message))return null;throw e}
